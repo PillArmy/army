@@ -373,22 +373,31 @@ public sealed interface SyncSession extends PackageSession, Closeable
     /// @see io.army.env.ArmyKey#VISIBLE_SESSION_WHITE_LIST
     <R> Stream<R> queryRecord(DqlStatement statement, Function<CurrentRecord, R> function, SyncStmtOption option);
 
+    @Deprecated
     <T, R> R paging(PagingPair pagingPair, Class<T> rowClass, PageConstructor<T, R> pageConstructor);
 
+    @Deprecated
     <T, R> R paging(PagingPair pagingPair, Class<T> rowClass, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor);
 
+    @Deprecated
     <T, R> R paging(PagingPair pagingPair, Class<T> rowClass, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor, SyncStmtOption option);
 
+    @Deprecated
     <T, R> R pagingObject(PagingPair pagingPair, Supplier<T> constructor, PageConstructor<T, R> pageConstructor);
 
+    @Deprecated
     <T, R> R pagingObject(PagingPair pagingPair, Supplier<T> constructor, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor);
 
+    @Deprecated
     <T, R> R pagingObject(PagingPair pagingPair, Supplier<T> constructor, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor, SyncStmtOption option);
 
+    @Deprecated
     <T, R> R pagingRecord(PagingPair pagingPair, Function<? super CurrentRecord, T> function, PageConstructor<T, R> pageConstructor);
 
+    @Deprecated
     <T, R> R pagingRecord(PagingPair pagingPair, Function<? super CurrentRecord, T> function, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor);
 
+    @Deprecated
     <T, R> R pagingRecord(PagingPair pagingPair, Function<? super CurrentRecord, T> function, PageConstructor<T, R> pageConstructor, Supplier<List<T>> listConstructor, SyncStmtOption option);
 
 

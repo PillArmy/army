@@ -71,35 +71,6 @@ public interface Statement extends Item {
     }
 
 
-    interface _ElementCommaClause {
-
-        _ElementCommaClause comma(SQLExpression exp);
-
-        _ElementCommaClause comma(String tableAlias, SQLs.SymbolDot period, TableMeta<?> table);
-
-        _ElementCommaClause comma(String derivedAlias, SQLs.SymbolDot period, SQLs.SymbolAsterisk asterisk);
-
-    }
-
-    interface _ElementSpaceClause {
-
-        _ElementCommaClause space(SQLExpression exp);
-
-        _ElementCommaClause space(String tableAlias, SQLs.SymbolDot period, TableMeta<?> table);
-
-        _ElementCommaClause space(String derivedAlias, SQLs.SymbolDot period, SQLs.SymbolAsterisk asterisk);
-
-    }
-
-    interface _ElementConsumer {
-
-        _ElementConsumer accept(SQLExpression exp);
-
-        _ElementConsumer accept(String tableAlias, SQLs.SymbolDot period, TableMeta<?> table);
-
-        _ElementConsumer accept(String derivedAlias, SQLs.SymbolDot period, SQLs.SymbolAsterisk asterisk);
-
-    }
 
     @Deprecated
     interface _ElementObjectCommaClause {
@@ -157,20 +128,6 @@ public interface Statement extends Item {
         AR as(String alias);
     }
 
-    interface _StaticAsClaus<AR> extends Item {
-
-        AR as();
-    }
-
-    interface _StaticBetweenClause<BR> {
-
-        BR between();
-    }
-
-    interface _StaticAndClause<AR> extends Item {
-
-        AR and();
-    }
 
 
     /// 
