@@ -337,6 +337,15 @@ public abstract class _TableMetaFactory {
     }
 
 
+    /// Read a string annotation attribute, compatible with `java.lang.classfile` implementations
+    /// whose `toString()` returns the internal representation instead of the literal value.
+    private static String _annotationString(final AnnotationValue value) {
+        if (value instanceof AnnotationValue.OfString stringValue) {
+            return stringValue.stringValue();
+        }
+        return value.toString();
+    }
+
     /// @see #getTableMetaMap(SchemaMeta, List, boolean, Consumer, ClassLoader)
     private static boolean isJavaClassFile(final Path path, BasicFileAttributes attributes) {
         return !Files.isDirectory(path)
@@ -391,9 +400,9 @@ public abstract class _TableMetaFactory {
                 String catalog = null, schema = null;
                 for (AnnotationElement element : annotation.elements()) {
                     if ("catalog".equals(element.name().stringValue())) {
-                        catalog = element.value().toString();
+                        catalog = _annotationString(element.value());
                     } else if ("schema".equals(element.name().stringValue())) {
-                        schema = element.value().toString();
+                        schema = _annotationString(element.value());
                     }
                     if (catalog != null && schema != null) {
                         break;
