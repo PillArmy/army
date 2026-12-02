@@ -121,6 +121,25 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
         return session.update(stmt);
     }
 
+    @Override
+    public <T> List<T> findAll(Class<T> domainClass) {
+        return findAllWithFieldSort(domainClass, TableMeta.ID, null);
+    }
+
+    @Override
+    public <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable Boolean asc) {
+        return findAllWithFieldSort(domainClass, TableMeta.ID, asc);
+    }
+
+    @Override
+    public <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName, @Nullable Boolean asc) {
+        final SyncSession session = this.sessionContext.currentSession();
+        final Select stmt;
+        stmt = SQLStmts.findAllStmt(session, domainClass, fieldName, asc);
+        return session.queryList(stmt, domainClass);
+    }
+
+
     @Nullable
     protected static <T, R> R findByUniqueFor(final TableMeta<T> domainTable, final Class<R> returnClass,
                                               final SyncSession session, final String fieldName,

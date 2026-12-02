@@ -15,7 +15,7 @@ public abstract class SyncCriteria {
     }
 
     public static <T> long rowCountOf(TableMeta<T> table, SyncSession session) {
-        return session.queryOne(SQLStmts.rowCountStmtOf(table), Long.class);
+        return session.queryOneNonNull(SQLStmts.rowCountStmtOf(table), Long.class);
     }
 
     public static <T> int rowCountAsInt(Class<T> domainClass, SyncSession session) {
@@ -23,7 +23,7 @@ public abstract class SyncCriteria {
     }
 
     public static <T> int rowCountAsIntOf(TableMeta<T> table, SyncSession session) {
-        return session.queryOne(SQLStmts.rowCountStmtOf(table), Integer.class);
+        return session.queryOneNonNull(SQLStmts.rowCountStmtOf(table), Integer.class);
     }
 
 

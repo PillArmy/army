@@ -52,5 +52,11 @@ public interface SyncBaseDao {
 
     <T, F> long updateFieldWhenMatch(Class<T> domainClass, Object id, String fieldName, F fieldValue, @Nullable F defaultValue);
 
+    <T> List<T> findAll(Class<T> domainClass);
+
+    <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable  Boolean asc);
+
+    <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName,@Nullable Boolean asc);
+
 
 }

@@ -191,6 +191,44 @@ public abstract class SQLStmts {
         return stmt;
     }
 
+    public static <T> Select findAllStmt(final Session session, final Class<T> domainClass,final String fieldName,@Nullable Boolean asc) {
+         final TableMeta<T> domainTable;
+         domainTable = session.tableMeta(domainClass);
+         return findAllStmtOf(domainTable, fieldName, asc);
+    }
+
+    public static <P,T> Select findAllStmtOf(final TableMeta<T> domainTable,final String fieldName,@Nullable Boolean asc) {
+         final Consumer<Consumer<SortItem>> consumer;
+         consumer = oc->{
+            if(asc != null){
+                if(asc){
+                    oc.accept(domainTable.field(fieldName).asc());
+                }else{
+                    oc.accept(domainTable.field(fieldName).desc());
+                }
+            }
+        };
+
+        final Select stmt;
+        if (domainTable instanceof ChildTableMeta) {
+            final ComplexTableMeta<P, T> child = (ComplexTableMeta<P, T>) domainTable;
+            final ParentTableMeta<P> parent = child.parentMeta();
+            stmt = SQLs.query()
+                    .select("p", SQLs.PERIOD, parent, "c", SQLs.PERIOD, child)
+                    .from(domainTable, AS, "c")
+                    .join(parent, AS, "p").on(parent.id().equal(child.id()))
+                    .ifOrderBy(consumer)
+                    .asQuery();
+        } else {
+            stmt = SQLs.query()
+                    .select("t", SQLs.PERIOD, domainTable)
+                    .from(domainTable, AS, "t")
+                    .ifOrderBy(consumer)
+                    .asQuery();
+        }
+        return stmt;
+    }
+
 
     public static <T> Update updateFieldStmt(TableMeta<T> domainTable, Object id, String filedName,
                                              Object fieldValue) {
