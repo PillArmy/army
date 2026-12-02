@@ -16,6 +16,7 @@
 
 package io.army.dao;
 
+import io.army.criteria.LiteralMode;
 import io.army.criteria.Select;
 import io.army.criteria.Update;
 import io.army.lang.Nullable;
@@ -43,12 +44,12 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
 
     @Override
     public <T> void save(T domain) {
-        this.sessionContext.currentSession().save(domain);
+        this.sessionContext.currentSession().save(domain, saveLiteralMode());
     }
 
     @Override
     public <T> void batchSave(List<T> domainList) {
-        this.sessionContext.currentSession().batchSave(domainList);
+        this.sessionContext.currentSession().batchSave(domainList, batchSaveLiteralMode());
     }
 
     @Nullable
@@ -147,6 +148,14 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
         final Select stmt;
         stmt = SQLStmts.queryDomainByUniqueStmtFor(domainTable, fieldName, fieldValue);
         return session.queryOne(stmt, returnClass);
+    }
+
+    protected LiteralMode saveLiteralMode() {
+        return LiteralMode.DEFAULT;
+    }
+
+    protected LiteralMode batchSaveLiteralMode() {
+        return LiteralMode.DEFAULT;
     }
 
 
