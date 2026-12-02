@@ -247,6 +247,49 @@ non-sealed abstract class ArmySyncSession extends ArmySession<ArmySyncSessionFac
     }
 
     @Override
+    public final <R> R queryOneNonNull(SimpleDqlStatement statement, Class<R> resultClass) {
+        return query(statement, resultClass, SyncStmtOptions.DEFAULT)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+
+    @Override
+    public final <R> R queryOneNonNull(SimpleDqlStatement statement, Class<R> resultClass, SyncStmtOption option) {
+        return query(statement, resultClass, option)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+    @Override
+    public final <R> R queryOneNonNullObject(SimpleDqlStatement statement, Supplier<R> constructor) {
+        return queryObject(statement, constructor, SyncStmtOptions.DEFAULT)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+    @Override
+    public final <R> R queryOneNonNullObject(SimpleDqlStatement statement, Supplier<R> constructor, SyncStmtOption option) {
+        return queryObject(statement, constructor, option)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+    @Override
+    public final <R> R queryOneNonNullRecord(SimpleDqlStatement statement, Function<CurrentRecord, R> function) {
+        return queryRecord(statement, function, SyncStmtOptions.DEFAULT)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+    @Override
+    public final <R> R queryOneNonNullRecord(SimpleDqlStatement statement, Function<CurrentRecord, R> function, SyncStmtOption option) {
+        return queryRecord(statement, function, option)
+                .reduce(StreamFunctions::atMostOne)
+                .orElseThrow(ArmySession::noSuchElement);
+    }
+
+    @Override
     public final <R> List<R> queryList(DqlStatement statement, Class<R> resultClass) {
         return queryList(statement, resultClass, _Collections::arrayList, SyncStmtOptions.DEFAULT);
     }

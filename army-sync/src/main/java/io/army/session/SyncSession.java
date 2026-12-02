@@ -264,6 +264,21 @@ public sealed interface SyncSession extends PackageSession, Closeable
     @Nullable
     <R> R queryOneRecord(SimpleDqlStatement statement, Function<CurrentRecord, R> function, SyncStmtOption option);
 
+
+    <R> R queryOneNonNull(SimpleDqlStatement statement, Class<R> resultClass);
+
+    <R> R queryOneNonNull(SimpleDqlStatement statement, Class<R> resultClass, SyncStmtOption option);
+
+    <R> R queryOneNonNullObject(SimpleDqlStatement statement, Supplier<R> constructor);
+
+    <R> R queryOneNonNullObject(SimpleDqlStatement statement, Supplier<R> constructor, SyncStmtOption option);
+
+    <R> R queryOneNonNullRecord(SimpleDqlStatement statement,  Function<CurrentRecord, R> function);
+
+    <R> R queryOneNonNullRecord(SimpleDqlStatement statement,  Function<CurrentRecord, R> function, SyncStmtOption option);
+
+
+
     /// @param <R> representing select result Java Type.
     <R> List<R> queryList(DqlStatement statement, Class<R> resultClass);
 

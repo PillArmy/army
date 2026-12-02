@@ -826,6 +826,8 @@ abstract class Functions {
 
     /// The {@link MappingType} of function return type: {@link  LongType}
     /// @see <a href="https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_count">COUNT(expr)</a>
+    /// @deprecated use {@link #count(Expression)} instead
+    @Deprecated
     public static SimpleExpression countAsterisk() {
         return Functions.count(SQLs.ASTERISK);
     }

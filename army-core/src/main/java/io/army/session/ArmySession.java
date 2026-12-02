@@ -623,6 +623,10 @@ abstract class ArmySession<F extends ArmySessionFactory> implements PackageSessi
         return reader::readOneRow;
     }
 
+    static NullPointerException noSuchElement(){
+        return new NullPointerException("No such record(row)");
+    }
+
 
     protected static ChildDmlNoTractionException updateChildNoTransaction() {
         return new ChildDmlNoTractionException("insert/update/delete child must in transaction.");

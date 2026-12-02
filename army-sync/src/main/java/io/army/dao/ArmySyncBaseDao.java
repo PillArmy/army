@@ -130,4 +130,9 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
         return session.queryOne(stmt, returnClass);
     }
 
+
+    protected final SyncSession session() {
+        return this.sessionContext.currentSession();
+    }
+
 }
