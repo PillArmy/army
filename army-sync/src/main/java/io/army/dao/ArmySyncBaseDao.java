@@ -49,7 +49,9 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
 
     @Override
     public <T> void batchSave(List<T> domainList) {
-        this.sessionContext.currentSession().batchSave(domainList, batchSaveLiteralMode());
+        if(!domainList.isEmpty()){
+            this.sessionContext.currentSession().batchSave(domainList, batchSaveLiteralMode());
+        }
     }
 
     @Nullable

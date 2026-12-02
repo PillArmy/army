@@ -112,6 +112,27 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
         );
     }
 
+    @Override
+    public <T> List<T> findAll(Class<T> domainClass) {
+        return this.transactionTemplate.executeNoNull(true,
+                _ -> getDao().findAll(domainClass)
+        );
+    }
+
+    @Override
+    public <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable Boolean asc) {
+        return this.transactionTemplate.executeNoNull(true,
+                _ -> getDao().findAllWithIdSort(domainClass, asc)
+        );
+    }
+
+    @Override
+    public <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName, @Nullable Boolean asc) {
+        return this.transactionTemplate.executeNoNull(true,
+                _ -> getDao().findAllWithFieldSort(domainClass, fieldName, asc)
+        );
+    }
+
     protected abstract D getDao();
 
 
