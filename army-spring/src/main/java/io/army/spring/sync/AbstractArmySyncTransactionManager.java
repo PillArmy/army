@@ -63,15 +63,15 @@ import org.springframework.util.Assert;
 	/// for them only adds a database round trip and holds a connection longer.
 	///
 	/// The old Army model expressed this with `Isolation.PSEUDO`: a pseudo transaction
-	/// bound a session without starting a database transaction. That encoded
-	/// "no transaction" into an isolation level and made the intent hard to read.
+	/// bound a session without starting a database transaction. That tied
+	/// "no transaction" to a special isolation level.
 	///
 	/// This class expresses the same use case with standard `PROPAGATION_SUPPORTS`:
 	///
-	/// - no outer transaction: `doGetSessionForPropagationSupport` creates and binds
-	///   a session, but does **not** call `startTransaction`;
+	/// - no outer transaction: a session is created and bound, but no database
+	///   transaction is started;
 	/// - outer transaction exists: the scope participates in it as usual;
-	/// - scope completes: `cleanupAfterCompletion` unbinds and closes the support session.
+	/// - scope completes: the session is unbound and closed.
 	///
 	/// So "a single read without a transaction" no longer depends on a pseudo isolation
 	/// level; it is plain `SUPPORTS`.
@@ -80,41 +80,25 @@ import org.springframework.util.Assert;
 	///
 	/// | Dimension | Spring base class | This class |
 	/// | --- | --- | --- |
-	/// | Propagation resolution | Calls `getPropagationBehavior()` in several if branches | Resolves it once into a final variable and dispatches with `switch` |
-	/// | Transaction object | `doGetTransaction()` | `doGetTransaction(TransactionDefinition)` |
-	/// | SUPPORTS without transaction | Returns an empty status, creates no session | Creates a support session through `doGetSessionForPropagationSupport` |
-	/// | Previous resource | Always `suspend(null)` | `isNeedSuspend` chooses `suspend(transaction)` or `suspend(null)` |
+	/// | SUPPORTS without transaction | No session; the scope runs with an empty status | Binds a support session without starting a database transaction |
+	/// | Nested scopes | A bound session is not suspended before a new scope | The bound session is suspended and restored around the new scope |
 	/// | Isolation validation | Requires equality | Requires compatibility: the existing level must be at least as strong as the requested one |
-	/// | SUPPORTS participation validation | Follows `validateExistingTransaction` | Independent `validateExistingTransactionForSupports`, disabled by default |
-	/// | Support scope cleanup | No such concept | `SupportTransactionStatus.supportResource` plus `doCleanupAfterCompletion` |
-	/// | Logging | Commons Logging | SLF4J |
+	/// | SUPPORTS participation validation | Controlled by `validateExistingTransaction` | Controlled by `validateExistingTransactionForSupports`, disabled by default |
+	/// | Support session release | Not applicable | Released when the scope completes |
 	///
 	/// ## Differences from ArmySyncLocalTransactionManager
 	///
-	/// `ArmySyncLocalTransactionManager` still extends Spring's
-	/// `AbstractPlatformTransactionManager` and has no support-session concept.
-	/// Its `doBegin` creates a session and calls `startTransaction` for every
-	/// propagation that needs a transaction.
-	///
-	/// This class only provides the template methods and the SUPPORTS support;
-	/// the concrete session lifecycle lives in
-	/// `ArmySyncLocalSessionTransactionManager`.
-	///
-	/// ## Template methods
-	///
-	/// - `doGetTransaction(TransactionDefinition)`
-	/// - `doGetSessionForPropagationSupport(Object, TransactionDefinition)`
-	/// - `isNeedSuspend(Object)`
-	/// - `doBegin` / `doCommit` / `doRollback`
+	/// `ArmySyncLocalTransactionManager` does not create a session for
+	/// `PROPAGATION_SUPPORTS` when no transaction exists; the scope runs with an empty
+	/// status. This class adds the support-session behavior; the concrete session
+	/// lifecycle is provided by `ArmySyncLocalSessionTransactionManager`.
 	///
 	/// ## Notes
 	///
 	/// - A `PROPAGATION_SUPPORTS` status carries no actual transaction, so
 	///   `TransactionSynchronizationManager.isActualTransactionActive()` stays `false`.
-	/// - If a previous resource exists, it is suspended by `suspend(transaction)` before
-	///   `doGetSessionForPropagationSupport` creates and binds a new session.
-	/// - The new support session is attached to the transaction object and released
-	///   through `doCleanupAfterCompletion` when the scope completes.
+	/// - If a previous session exists, it is suspended before a new session is created.
+	/// - The support session is released when the scope completes.
 	/// - `PROPAGATION_SUPPORTS` participation validation is controlled by
 	///   `validateExistingTransactionForSupports` and defaults to `false`.
 	///

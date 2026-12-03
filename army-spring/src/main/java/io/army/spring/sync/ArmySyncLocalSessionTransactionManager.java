@@ -43,10 +43,10 @@ import org.springframework.util.Assert;
 /// and they do not need a transaction-level snapshot. This manager
 /// gives such operations a session without a transaction through `PROPAGATION_SUPPORTS`:
 ///
-/// - no outer transaction: a `SyncLocalSession` is created and bound, but
-///   `startTransaction` is **not** called;
+/// - no outer transaction: a `SyncLocalSession` is created and bound, but no database
+///   transaction is started;
 /// - outer transaction exists: the scope joins it as usual;
-/// - scope completes: `doCleanupAfterCompletion` unbinds and closes the session.
+/// - scope completes: the session is unbound and closed.
 ///
 /// A real transaction is still used when the method needs one: multi-statement reads
 /// that require a consistent snapshot, all writes, and methods that participate in an
@@ -56,21 +56,19 @@ import org.springframework.util.Assert;
 ///
 /// | Dimension | `ArmySyncLocalTransactionManager` | This class |
 /// | --- | --- | --- |
-/// | Base class | Spring `AbstractPlatformTransactionManager` | `AbstractArmySyncTransactionManager` |
-/// | `PROPAGATION_SUPPORTS` without transaction | No support session; Spring base returns an empty status | Creates and binds a support session |
-/// | Previous resource in the no-transaction path | Always `suspend(null)` | `isNeedSuspend` suspends a bound session before creating a new one |
-/// | Isolation validation | Spring semantics | Compatibility-based, with a separate SUPPORTS switch |
-/// | `doResume` null handling | Throws on a null transaction object | Accepts a null transaction object (`NOT_SUPPORTED`) |
+/// | `PROPAGATION_SUPPORTS` without transaction | No session; the scope runs with an empty status | Binds a support session without starting a database transaction |
+/// | Nested scopes | The bound session is not suspended before a new scope | The bound session is suspended and restored around the new scope |
+/// | Isolation validation | Requires equality | Requires compatibility: the existing level must be at least as strong as the requested one |
+/// | `PROPAGATION_NOT_SUPPORTED` | The suspended session cannot be restored | The suspended session is restored |
+/// | Support session release | Not applicable | Released when the scope completes |
 ///
 /// ## Differences from AbstractPlatformTransactionManager
 ///
-/// This class implements the Army session lifecycle:
-///
-/// - `isNeedSuspend` checks whether a bound `SyncLocalSession` must be suspended;
-/// - `doGetSessionForPropagationSupport` creates a session without starting a transaction;
-/// - `doBegin` creates a session and starts a local transaction;
-/// - `doCleanupAfterCompletion` unbinds and closes the session for both real
-///   transactions and support scopes.
+/// Spring's base class defines the transaction workflow but knows nothing about Army
+/// sessions. This class supplies the local-session lifecycle: a support session for
+/// `PROPAGATION_SUPPORTS` without a transaction, a real local transaction for
+/// `REQUIRED` / `REQUIRES_NEW` / `NESTED`, session suspension and restoration for
+/// nested scopes, and session release at scope completion.
 ///
 /// ## Usage
 ///

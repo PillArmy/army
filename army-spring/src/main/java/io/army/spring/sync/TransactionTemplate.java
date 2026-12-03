@@ -36,14 +36,85 @@ public interface TransactionTemplate extends TransactionOperations {
     <T extends @Nullable Object> T execute(Isolation isolation, boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
+    /// Execute a single-statement operation with `PROPAGATION_SUPPORTS`.
+    ///
+    /// The actual `TransactionDefinition` is:
+    ///
+    /// ```java
+    /// TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly)
+    /// ```
+    ///
+    /// With no outer transaction, this definition binds an Army session without
+    /// starting a database transaction; with an outer transaction, the operation
+    /// joins it. This method is intended for a `PlatformTransactionManager` that is
+    /// a subclass of `io.army.spring.sync.AbstractArmySyncTransactionManager`, for
+    /// example `ArmySyncLocalSessionTransactionManager`.
+    ///
+    /// If the configured manager is not such a subclass, it may not bind an Army
+    /// session when no outer transaction exists. A DAO that calls
+    /// {@link io.army.session.SyncSessionContext#currentSession()} can then throw
+    /// {@link io.army.session.NoCurrentSessionException} with the
+    /// "no current session" message.
+    ///
+    /// Use this method to simplify a single-statement operation instead of building
+    /// a `TransactionDefinition` and calling
+    /// `execute(TransactionDefinition, TransactionCallback)`.
+    ///
+    /// @param readOnly whether the operation is read-only
+    /// @param action the operation to execute
+    /// @param <T> the result type
+    /// @return the result of `action`, possibly `null`
+    /// @throws TransactionException if transaction management fails
+    /// @see #executeSingleNoNull(boolean, TransactionCallback)
+    /// @see #of(Propagation, Isolation, boolean)
+    <T extends @Nullable Object> T executeSingle( boolean readOnly, TransactionCallback<T> action)
+            throws TransactionException;
 
     <T extends @Nullable Object> T execute(TransactionDefinition definition, TransactionCallback<T> action)
             throws TransactionException;
 
+
+
     <T> T executeNoNull(boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
+
     <T> T executeNoNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action)
+            throws TransactionException;
+
+    /// Execute a single-statement operation with `PROPAGATION_SUPPORTS` and reject a
+    /// `null` result.
+    ///
+    /// The actual `TransactionDefinition` is:
+    ///
+    /// ```java
+    /// TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly)
+    /// ```
+    ///
+    /// With no outer transaction, this definition binds an Army session without
+    /// starting a database transaction; with an outer transaction, the operation
+    /// joins it. This method is intended for a `PlatformTransactionManager` that is
+    /// a subclass of `io.army.spring.sync.AbstractArmySyncTransactionManager`, for
+    /// example `ArmySyncLocalSessionTransactionManager`.
+    ///
+    /// If the configured manager is not such a subclass, it may not bind an Army
+    /// session when no outer transaction exists. A DAO that calls
+    /// {@link io.army.session.SyncSessionContext#currentSession()} can then throw
+    /// {@link io.army.session.NoCurrentSessionException} with the
+    /// "no current session" message.
+    ///
+    /// This method delegates to `executeSingle(boolean, TransactionCallback)` and
+    /// throws `NullPointerException` when `action` returns `null`.
+    ///
+    /// @param readOnly whether the operation is read-only
+    /// @param action the operation to execute
+    /// @param <T> the result type
+    /// @return the non-null result of `action`
+    /// @throws TransactionException if transaction management fails
+    /// @throws NullPointerException if `action` returns `null`
+    /// @see #executeSingle(boolean, TransactionCallback)
+    /// @see #of(Propagation, Isolation, boolean)
+    <T > T executeSingleNoNull(boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
     <T> T executeNoNull(TransactionDefinition definition, TransactionCallback<T> action)

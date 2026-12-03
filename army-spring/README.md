@@ -36,10 +36,10 @@ Shared Spring integration utilities.
 
 Army provides two Spring transaction manager implementations:
 
-| Manager | Base class | Best for |
+| Manager | Behavior | Best for |
 | --- | --- | --- |
-| `ArmySyncLocalTransactionManager` | Spring `AbstractPlatformTransactionManager` | Existing behavior; no support session, `SUPPORTS` without a transaction gets an empty status |
-| `ArmySyncLocalSessionTransactionManager` | `AbstractArmySyncTransactionManager` | Services with many single-statement reads; binds a session without opening a transaction |
+| `ArmySyncLocalTransactionManager` | `SUPPORTS` without a transaction runs with an empty status; no session is bound | Existing behavior; no session-only read path |
+| `ArmySyncLocalSessionTransactionManager` | `SUPPORTS` without a transaction binds a session without opening a database transaction | Services with many single-statement reads |
 
 #### Why a session-oriented manager?
 
@@ -56,33 +56,32 @@ each one avoids a `BEGIN/COMMIT` round trip. The precise condition is not "the s
 A read-heavy service whose reads span multiple statements and need a consistent snapshot still uses a real read-only
 transaction.
 
-The previous model bound a session without starting a database transaction, but encoded "no transaction" into an
-isolation-level-like flag. The new design uses standard Spring `PROPAGATION_SUPPORTS` semantics:
+The previous model also bound a session without starting a database transaction, but represented "no transaction"
+with a separate flag. The new design uses standard Spring `PROPAGATION_SUPPORTS` semantics:
 
-- no outer transaction: create and bind a session, but do not call `startTransaction`;
+- no outer transaction: create and bind a session, but do not start a database transaction;
 - outer transaction: join it as usual;
-- scope completion: unbind and close the session in `doCleanupAfterCompletion`.
+- scope completion: unbind and close the session.
 
 #### `AbstractArmySyncTransactionManager` vs `AbstractPlatformTransactionManager`
 
-| Dimension | Spring base | Army base |
+| Dimension | Spring base | This class |
 | --- | --- | --- |
-| Propagation resolution | `getPropagationBehavior()` called in several if branches | Resolved once into a final variable, dispatched by `switch` |
-| Transaction object | `doGetTransaction()` | `doGetTransaction(TransactionDefinition)` |
-| `PROPAGATION_SUPPORTS` without transaction | empty status, no session | support session created by `doGetSessionForPropagationSupport` |
-| Previous resource | always `suspend(null)` | `isNeedSuspend` chooses `suspend(transaction)` or `suspend(null)` |
+| `PROPAGATION_SUPPORTS` without transaction | empty status, no session | binds a support session without starting a database transaction |
+| Nested scopes | the bound session is not suspended before a new scope | the bound session is suspended and restored around the new scope |
 | Isolation validation | equality | compatibility (existing level must be at least as strong as requested) |
 | SUPPORTS participation validation | follows `validateExistingTransaction` | independent `validateExistingTransactionForSupports`, default `false` |
-| Support scope cleanup | no such concept | `SupportTransactionStatus.supportResource` + `doCleanupAfterCompletion` |
+| Support session release | not applicable | released when the scope completes |
 
 #### `ArmySyncLocalSessionTransactionManager` vs `ArmySyncLocalTransactionManager`
 
 | Dimension | `ArmySyncLocalTransactionManager` | `ArmySyncLocalSessionTransactionManager` |
 | --- | --- | --- |
-| Base class | Spring `AbstractPlatformTransactionManager` | `AbstractArmySyncTransactionManager` |
-| SUPPORTS without transaction | no session; empty status | creates and binds a support session |
-| Old resource in the no-transaction path | always `suspend(null)` | `isNeedSuspend` suspends a bound session first |
-| `doResume` null handling | throws on null | accepts null (`NOT_SUPPORTED`) |
+| `SUPPORTS` without transaction | no session; empty status | binds a support session without starting a database transaction |
+| Nested scopes | the bound session is not suspended before a new scope | the bound session is suspended and restored around the new scope |
+| Isolation validation | equality | compatibility (existing level must be at least as strong as requested) |
+| `PROPAGATION_NOT_SUPPORTED` | the suspended session cannot be restored | the suspended session is restored |
+| Support session release | not applicable | released when the scope completes |
 
 #### Choosing a propagation
 
@@ -120,8 +119,8 @@ Notes:
 
 - With `SUPPORTS` and no outer transaction, writes would run in autocommit. Use `SUPPORTS` for reads; use `REQUIRED` for writes.
 - The support session is bound to the thread, so `SyncSessionContext.currentSession()` works inside the method.
-- `cleanupAfterCompletion` closes the support session on commit, rollback, or exception.
-- For nested scopes, `isNeedSuspend` suspends the outer session before creating a new one and `doResume` restores it.
+- The support session is closed on commit, rollback, or exception.
+- For nested scopes, the outer session is suspended before a new scope and restored afterwards.
 
 ---
 

@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.*;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.CallbackPreferringPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.TransactionCallback;
@@ -73,6 +74,10 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
         return execute(TransactionTemplate.of(isolation, readOnly), action);
     }
 
+    @Override
+    public <T> T executeSingle(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
+        return execute(TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly), action);
+    }
 
     @Override
     public <T> T execute(TransactionDefinition definition, TransactionCallback<T> action) throws TransactionException {
@@ -134,6 +139,13 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
     public <T> T executeNoNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action) throws TransactionException {
         final T result;
         result = execute(TransactionTemplate.of(isolation, readOnly), action);
+        return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
+    }
+
+    @Override
+    public <T> T executeSingleNoNull(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
+        final T result;
+        result = execute(TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly), action);
         return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
     }
 
@@ -251,8 +263,6 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
                 "reject this transaction propagation");
         return new IsolationNotMatchException(m);
     }
-
-
 
 
 }
