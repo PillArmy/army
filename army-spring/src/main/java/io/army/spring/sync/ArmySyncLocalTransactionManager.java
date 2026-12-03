@@ -136,7 +136,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     @Override
     protected boolean isExistingTransaction(final Object transaction) throws TransactionException {
         final SyncLocalSession session = ((LocalTransactionObject) transaction).session;
-        return session != null && session.hasTransactionInfo();
+        return session != null && session.inTransaction();
     }
 
 
@@ -149,33 +149,32 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
             throw new IllegalTransactionStateException("army support only nested transaction with save points");
         }
 
+        // 1. get transaction options
+        final String txLabel;
+        txLabel = definition.getName();
+
+        final boolean readOnly;
+        readOnly = definition.isReadOnly();
+
+        final int timeoutMillis;
+        timeoutMillis = timeoutMillis(definition.getTimeout());
+
+        // 2. create session
+        final SyncLocalSession session;
         try {
-            // 1. get transaction options
-            final String txLabel;
-            txLabel = definition.getName();
-
-            final boolean readOnly;
-            readOnly = definition.isReadOnly();
-
-            final int timeoutMillis;
-            timeoutMillis = timeoutMillis(definition.getTimeout());
-
-            // 2. create session
-            final SyncLocalSession session;
             session = this.sessionFactory.localBuilder()
-
                     .name(txLabel)
                     .readonly(readOnly)
                     .dataSourceOption(Option.NAME, this.useDatabaseSessionName ? txLabel : null)
-                    .dataSourceOption(Option.TIMEOUT_MILLIS, (timeoutMillis > 0 && this.useDataSourceTimeout) ? timeoutMillis : null)
-
+                    .dataSourceOption(Option.TIMEOUT_MILLIS,
+                            (timeoutMillis > 0 && this.useDataSourceTimeout) ? timeoutMillis : null)
                     .build();
+        } catch (SessionException e) {
+            throw SpringUtils.wrapSessionError(e);
+        }
 
-            // immediately  bind to txObject
-            txObject.setSession(session);
-
+        try {
             // 3. create transaction option
-
             final TransactionOption.Builder txOptionBuilder;
             txOptionBuilder = TransactionOption.builder()
                     .option(Option.READ_ONLY, readOnly);
@@ -206,10 +205,11 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
 
             assert info.inTransaction();
 
-            // 6. bind current session
-            TransactionSynchronizationManager.bindResource(this.sessionFactory, session);
+            // 5. bind current session
+            bindSession(txObject, session);
 
         } catch (SessionException e) {
+            closeSession(session, e);
             throw SpringUtils.wrapSessionError(e);
         }
     }
@@ -325,6 +325,24 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
 
 
     /*-------------------below private methods -------------------*/
+
+    private static void closeSession(final SyncLocalSession session, final Throwable cause) {
+        try {
+            session.close();
+        } catch (RuntimeException closeEx) {
+            cause.addSuppressed(closeEx);
+        }
+    }
+
+    private void bindSession(final LocalTransactionObject txObject, final SyncLocalSession session) {
+        try {
+            TransactionSynchronizationManager.bindResource(this.sessionFactory, session);
+        } catch (RuntimeException | Error ex) {
+            closeSession(session, ex);
+            throw ex;
+        }
+        txObject.setSession(session);
+    }
 
     private int timeoutMillis(final int timeoutSeconds) {
 

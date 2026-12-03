@@ -9,7 +9,9 @@ This module provides Spring Framework integration for the Army database access f
 Spring integration for blocking (synchronous) sessions.
 
 - **`ArmySyncSessionFactoryBean`**: Spring FactoryBean for creating `SyncSessionFactory`.
-- **`ArmySyncLocalTransactionManager`**: Spring PlatformTransactionManager for Army local transactions.
+- **`AbstractArmySyncTransactionManager`**: Abstract base with support-session handling for `PROPAGATION_SUPPORTS`.
+- **`ArmySyncLocalSessionTransactionManager`**: Session-oriented local transaction manager for single-statement reads.
+- **`ArmySyncLocalTransactionManager`**: Existing Spring PlatformTransactionManager; no support session for `SUPPORTS` without a transaction.
 - **`SyncBaseService`**: Base service interface with common CRUD operations.
 - **`ArmySyncBaseService<D>`**: Abstract base service class with transaction support.
 - **`SpringSyncSessionContext`**: Session context that integrates with Spring's ThreadLocal.
@@ -28,6 +30,98 @@ Shared Spring integration utilities.
 2. **Session Factory Beans**: Easy configuration of Army session factories as Spring beans.
 3. **DataSource Integration**: Works with Spring-managed DataSources (HikariCP, Druid).
 4. **Programmatic Transactions**: Use `TransactionTemplate` for explicit transaction control.
+5. **Session-only SUPPORTS**: single-statement reads can bind a session without opening a database transaction.
+
+### Transaction Managers
+
+Army provides two Spring transaction manager implementations:
+
+| Manager | Base class | Best for |
+| --- | --- | --- |
+| `ArmySyncLocalTransactionManager` | Spring `AbstractPlatformTransactionManager` | Existing behavior; no support session, `SUPPORTS` without a transaction gets an empty status |
+| `ArmySyncLocalSessionTransactionManager` | `AbstractArmySyncTransactionManager` | Services with many single-statement reads; binds a session without opening a transaction |
+
+#### Why a session-oriented manager?
+
+Many data access operations are **single-statement** operations: a lookup by primary key, an `exists` check, a `count`.
+They do not need `BEGIN/COMMIT`, and they do not need a transaction-level snapshot. Opening a real transaction for them
+only adds a database round trip and holds a connection longer.
+
+A service is **read-heavy** when most of its data access calls are reads (`SELECT`) rather than writes
+(`INSERT` / `UPDATE` / `DELETE`). The benefit of this manager is proportional to the number of single-statement reads:
+each one avoids a `BEGIN/COMMIT` round trip. The precise condition is not "the service is read-heavy", but:
+
+> many reads are single-statement and do not need a transaction-level snapshot.
+
+A read-heavy service whose reads span multiple statements and need a consistent snapshot still uses a real read-only
+transaction.
+
+The previous model bound a session without starting a database transaction, but encoded "no transaction" into an
+isolation-level-like flag. The new design uses standard Spring `PROPAGATION_SUPPORTS` semantics:
+
+- no outer transaction: create and bind a session, but do not call `startTransaction`;
+- outer transaction: join it as usual;
+- scope completion: unbind and close the session in `doCleanupAfterCompletion`.
+
+#### `AbstractArmySyncTransactionManager` vs `AbstractPlatformTransactionManager`
+
+| Dimension | Spring base | Army base |
+| --- | --- | --- |
+| Propagation resolution | `getPropagationBehavior()` called in several if branches | Resolved once into a final variable, dispatched by `switch` |
+| Transaction object | `doGetTransaction()` | `doGetTransaction(TransactionDefinition)` |
+| `PROPAGATION_SUPPORTS` without transaction | empty status, no session | support session created by `doGetSessionForPropagationSupport` |
+| Previous resource | always `suspend(null)` | `isNeedSuspend` chooses `suspend(transaction)` or `suspend(null)` |
+| Isolation validation | equality | compatibility (existing level must be at least as strong as requested) |
+| SUPPORTS participation validation | follows `validateExistingTransaction` | independent `validateExistingTransactionForSupports`, default `false` |
+| Support scope cleanup | no such concept | `SupportTransactionStatus.supportResource` + `doCleanupAfterCompletion` |
+
+#### `ArmySyncLocalSessionTransactionManager` vs `ArmySyncLocalTransactionManager`
+
+| Dimension | `ArmySyncLocalTransactionManager` | `ArmySyncLocalSessionTransactionManager` |
+| --- | --- | --- |
+| Base class | Spring `AbstractPlatformTransactionManager` | `AbstractArmySyncTransactionManager` |
+| SUPPORTS without transaction | no session; empty status | creates and binds a support session |
+| Old resource in the no-transaction path | always `suspend(null)` | `isNeedSuspend` suspends a bound session first |
+| `doResume` null handling | throws on null | accepts null (`NOT_SUPPORTED`) |
+
+#### Choosing a propagation
+
+```java
+// Single-statement read: no database transaction
+@Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
+public User findUser(long userId) {
+    return this.userDao.findById(userId);
+}
+
+// Multi-statement read that needs a consistent snapshot: real read-only transaction
+@Transactional(readOnly = true)
+public List<Order> queryOrders(long userId) {
+    List<Order> orders = this.orderDao.findByUser(userId);
+    orders.forEach(order -> order.items = this.itemDao.findByOrder(order.id));
+    return orders;
+}
+
+// Write: real transaction
+@Transactional
+public void renameConversation(long id, String name) {
+    this.conversationDao.rename(id, name);
+}
+```
+
+Programmatic form:
+
+```java
+final TransactionDefinition def;
+def = TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, true);
+return this.transactionTemplate.executeNoNull(def, _ -> this.userDao.findById(userId));
+```
+
+Notes:
+
+- With `SUPPORTS` and no outer transaction, writes would run in autocommit. Use `SUPPORTS` for reads; use `REQUIRED` for writes.
+- The support session is bound to the thread, so `SyncSessionContext.currentSession()` works inside the method.
+- `cleanupAfterCompletion` closes the support session on commit, rollback, or exception.
+- For nested scopes, `isNeedSuspend` suspends the outer session before creating a new one and `doResume` restores it.
 
 ---
 
@@ -298,7 +392,9 @@ public class ArmyConfig {
 
     @Bean
     public PlatformTransactionManager transactionManager(SyncSessionFactory factory) {
-        return new ArmySyncLocalTransactionManager(factory);
+        // Single-statement reads: no database transaction when SUPPORTS is used
+        return ArmySyncLocalSessionTransactionManager.create(factory);
+        // Existing: return ArmySyncLocalTransactionManager.create(factory);
     }
 }
 ```
