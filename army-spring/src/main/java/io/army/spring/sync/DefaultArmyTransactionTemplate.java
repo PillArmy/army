@@ -104,7 +104,7 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
 
         T result;
         try {
-            if (this.transactionManager instanceof ArmySyncLocalTransactionManager tx && !status.isNewTransaction()) {
+            if (this.transactionManager instanceof ArmySyncTransactionManager tx && !status.isNewTransaction()) {
                 final SyncSession session = tx.tryCurrentSession();
                 if (session != null
                         && session.inTransaction()
@@ -177,6 +177,11 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
     }
 
 
+    @Override
+    public boolean isSupportsExecuteSingle() {
+        return this.transactionManager instanceof AbstractArmySyncTransactionManager;
+    }
+
     private String parseCaller(StackWalker.StackFrame frame) {
         return frame.getClassName() + '#' + frame.getMethodName() + ':' + frame.getLineNumber();
     }
@@ -193,6 +198,44 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
 
     private TransactionDefinition defaultDefinition() {
         return new DefaultTransactionDefinition();
+    }
+
+
+    private boolean isolationNotMatch(SyncSession session, TransactionDefinition definition) {
+        if (this.transactionManager instanceof AbstractArmySyncTransactionManager tx) {
+            final boolean validated;
+            if (definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_SUPPORTS) {
+                validated = tx.isValidateExistingTransactionForSupports();
+            } else {
+                validated = tx.isValidateExistingTransaction();
+            }
+
+            if (validated) {
+                return false;
+            }
+        }
+
+        final io.army.transaction.Isolation armyIsolation = session.transactionInfo().isolation();
+        final int isolation = definition.getIsolationLevel();
+        if (armyIsolation == null || isolation == TransactionDefinition.ISOLATION_DEFAULT) {
+            return false;
+        }
+
+        final int armyLevel;
+        if (armyIsolation == io.army.transaction.Isolation.READ_COMMITTED) {
+            armyLevel = TransactionDefinition.ISOLATION_READ_COMMITTED;
+        } else if (armyIsolation == io.army.transaction.Isolation.REPEATABLE_READ) {
+            armyLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ;
+        } else if (armyIsolation == io.army.transaction.Isolation.SERIALIZABLE) {
+            armyLevel = TransactionDefinition.ISOLATION_SERIALIZABLE;
+        } else if (armyIsolation == io.army.transaction.Isolation.READ_UNCOMMITTED) {
+            armyLevel = TransactionDefinition.ISOLATION_READ_UNCOMMITTED;
+        } else {
+            armyLevel = TransactionDefinition.ISOLATION_DEFAULT;
+        }
+
+        // armyLevel representing existing transaction isolation
+        return armyLevel > 0 && armyLevel < isolation;
     }
 
 
@@ -217,31 +260,6 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
             action.accept(status);
             return null;
         };
-    }
-
-    private static boolean isolationNotMatch(SyncSession session, TransactionDefinition definition) {
-
-        final io.army.transaction.Isolation armyIsolation = session.transactionInfo().isolation();
-        final int isolation = definition.getIsolationLevel();
-        if (armyIsolation == null || isolation == TransactionDefinition.ISOLATION_DEFAULT) {
-            return false;
-        }
-
-        final int armyLevel;
-        if (armyIsolation == io.army.transaction.Isolation.READ_COMMITTED) {
-            armyLevel = TransactionDefinition.ISOLATION_READ_COMMITTED;
-        } else if (armyIsolation == io.army.transaction.Isolation.REPEATABLE_READ) {
-            armyLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ;
-        } else if (armyIsolation == io.army.transaction.Isolation.SERIALIZABLE) {
-            armyLevel = TransactionDefinition.ISOLATION_SERIALIZABLE;
-        } else if (armyIsolation == io.army.transaction.Isolation.READ_UNCOMMITTED) {
-            armyLevel = TransactionDefinition.ISOLATION_READ_UNCOMMITTED;
-        } else {
-            armyLevel = TransactionDefinition.ISOLATION_DEFAULT;
-        }
-
-        // armyLevel representing existing transaction isolation
-        return armyLevel > 0 && armyLevel < isolation;
     }
 
 

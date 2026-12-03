@@ -35,7 +35,7 @@ import org.springframework.util.Assert;
 ///
 /// @since 0.6.0
 public final class ArmySyncLocalTransactionManager extends AbstractPlatformTransactionManager
-        implements InitializingBean {
+        implements ArmySyncTransactionManager, InitializingBean {
 
     public static ArmySyncLocalTransactionManager create(SyncSessionFactory sessionFactory) {
         Assert.notNull(sessionFactory, "sessionFactory required");
@@ -70,6 +70,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
 
 
     @Nullable
+    @Override
     public SyncSession tryCurrentSession() {
         return this.sessionContext.tryCurrentSession();
     }

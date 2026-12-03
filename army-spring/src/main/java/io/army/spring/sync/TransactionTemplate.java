@@ -159,6 +159,8 @@ public interface TransactionTemplate extends TransactionOperations {
     void executeWithoutResult(TransactionDefinition definition, Consumer<TransactionStatus> action)
             throws TransactionException;
 
+    boolean isSupportsExecuteSingle();
+
 
     // below static method
     //

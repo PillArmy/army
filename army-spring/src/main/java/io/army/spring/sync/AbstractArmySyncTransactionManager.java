@@ -131,8 +131,8 @@ import org.springframework.util.Assert;
 	/// @see TransactionSynchronizationManager
 	/// @see org.springframework.transaction.jta.JtaTransactionManager
 @SuppressWarnings("serial")
-public abstract class AbstractArmySyncTransactionManager
-		implements PlatformTransactionManager, ConfigurableTransactionManager, Serializable {
+public abstract non-sealed class AbstractArmySyncTransactionManager
+		implements PlatformTransactionManager, ConfigurableTransactionManager, ArmySyncTransactionManager,Serializable {
 
 	/// Always activate transaction synchronization, even for "empty" transactions
 	/// that result from PROPAGATION_SUPPORTS with no existing backend transaction.

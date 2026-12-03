@@ -147,6 +147,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
 
 
     @Nullable
+    @Override
     public SyncSession tryCurrentSession() {
         return this.sessionContext.tryCurrentSession();
     }
