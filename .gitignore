@@ -10,6 +10,7 @@
 /classes/
 .mvn
 .dsh/
+.dshwolf/
 .codebuddy/
 .trae/
 
