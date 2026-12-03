@@ -56,15 +56,29 @@ public interface TransactionTemplate extends TransactionOperations {
     /// {@link io.army.session.NoCurrentSessionException} with the
     /// "no current session" message.
     ///
+    /// `Isolation.DEFAULT` means the operation uses the outer transaction's
+    /// isolation; it does not request a stronger level. If
+    /// `validateExistingTransactionForSupports` is enabled, a read-write
+    /// `executeSingle` cannot join a read-only outer transaction.
+    ///
     /// Use this method to simplify a single-statement operation instead of building
     /// a `TransactionDefinition` and calling
     /// `execute(TransactionDefinition, TransactionCallback)`.
+    ///
+    /// Example:
+    ///
+    /// ```java
+    /// final User user;
+    /// user = this.transactionTemplate.executeSingle(true,
+    ///         _ -> this.userDao.findById(userId));
+    /// ```
     ///
     /// @param readOnly whether the operation is read-only
     /// @param action the operation to execute
     /// @param <T> the result type
     /// @return the result of `action`, possibly `null`
     /// @throws TransactionException if transaction management fails
+    /// @see AbstractArmySyncTransactionManager#setValidateExistingTransactionForSupports(boolean)
     /// @see #executeSingleNoNull(boolean, TransactionCallback)
     /// @see #of(Propagation, Isolation, boolean)
     <T extends @Nullable Object> T executeSingle( boolean readOnly, TransactionCallback<T> action)
@@ -103,8 +117,21 @@ public interface TransactionTemplate extends TransactionOperations {
     /// {@link io.army.session.NoCurrentSessionException} with the
     /// "no current session" message.
     ///
+    /// `Isolation.DEFAULT` means the operation uses the outer transaction's
+    /// isolation; it does not request a stronger level. If
+    /// `validateExistingTransactionForSupports` is enabled, a read-write
+    /// `executeSingleNoNull` cannot join a read-only outer transaction.
+    ///
     /// This method delegates to `executeSingle(boolean, TransactionCallback)` and
     /// throws `NullPointerException` when `action` returns `null`.
+    ///
+    /// Example:
+    ///
+    /// ```java
+    /// final User user;
+    /// user = this.transactionTemplate.executeSingleNoNull(true,
+    ///         _ -> this.userDao.getById(userId));
+    /// ```
     ///
     /// @param readOnly whether the operation is read-only
     /// @param action the operation to execute
@@ -112,6 +139,7 @@ public interface TransactionTemplate extends TransactionOperations {
     /// @return the non-null result of `action`
     /// @throws TransactionException if transaction management fails
     /// @throws NullPointerException if `action` returns `null`
+    /// @see AbstractArmySyncTransactionManager#setValidateExistingTransactionForSupports(boolean)
     /// @see #executeSingle(boolean, TransactionCallback)
     /// @see #of(Propagation, Isolation, boolean)
     <T > T executeSingleNoNull(boolean readOnly, TransactionCallback<T> action)

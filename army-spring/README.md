@@ -83,6 +83,30 @@ with a separate flag. The new design uses standard Spring `PROPAGATION_SUPPORTS`
 | `PROPAGATION_NOT_SUPPORTED` | the suspended session cannot be restored | the suspended session is restored |
 | Support session release | not applicable | released when the scope completes |
 
+#### Isolation and read-only validation
+
+When a definition joins an existing transaction, the existing transaction's isolation level and read-only flag
+apply to the inner scope. Validation is opt-in:
+
+| Flag | Applies to | Default | Recommended |
+| --- | --- | --- | --- |
+| `validateExistingTransaction` | `REQUIRED` / `MANDATORY` joining an existing transaction | `false` | `true` |
+| `validateExistingTransactionForSupports` | `SUPPORTS` joining an existing transaction | `false` | `true` |
+
+When enabled, a join is rejected if:
+
+- the existing isolation level is weaker than the requested one
+  (`READ_UNCOMMITTED < READ_COMMITTED < REPEATABLE_READ < SERIALIZABLE`);
+- the existing transaction does not declare an isolation level;
+- the inner definition is read-write and the existing transaction is read-only.
+
+Both flags default to `false`. Setting both to `true` in production is recommended: an incompatible inner
+definition then fails fast instead of silently inheriting the outer transaction's isolation.
+
+`executeSingle` uses `Isolation.DEFAULT`, so it does not request a specific isolation level; it joins the outer
+transaction's isolation. If `validateExistingTransactionForSupports` is enabled, a read-write `executeSingle`
+cannot join a read-only outer transaction.
+
 #### Choosing a propagation
 
 ```java
@@ -107,12 +131,18 @@ public void renameConversation(long id, String name) {
 }
 ```
 
-Programmatic form:
+Programmatic form, using `TransactionTemplate#executeSingle` and `#executeSingleNoNull`:
 
 ```java
-final TransactionDefinition def;
-def = TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, true);
-return this.transactionTemplate.executeNoNull(def, _ -> this.userDao.findById(userId));
+// Single-statement read, result may be null
+final User user;
+user = this.transactionTemplate.executeSingle(true,
+        _ -> this.userDao.findById(userId));
+
+// Single-statement read, result must be non-null
+final User requiredUser;
+requiredUser = this.transactionTemplate.executeSingleNoNull(true,
+        _ -> this.userDao.getById(userId));
 ```
 
 Notes:
@@ -392,8 +422,11 @@ public class ArmyConfig {
     @Bean
     public PlatformTransactionManager transactionManager(SyncSessionFactory factory) {
         // Single-statement reads: no database transaction when SUPPORTS is used
-        return ArmySyncLocalSessionTransactionManager.create(factory);
-        // Existing: return ArmySyncLocalTransactionManager.create(factory);
+        final ArmySyncLocalSessionTransactionManager manager;
+        manager = ArmySyncLocalSessionTransactionManager.create(factory);
+        manager.setValidateExistingTransaction(true);
+        manager.setValidateExistingTransactionForSupports(true);
+        return manager;
     }
 }
 ```

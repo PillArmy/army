@@ -93,6 +93,24 @@ import org.springframework.util.Assert;
 	/// status. This class adds the support-session behavior; the concrete session
 	/// lifecycle is provided by `ArmySyncLocalSessionTransactionManager`.
 	///
+	/// ## Isolation compatibility
+	///
+	/// When a scope joins an existing transaction, the existing transaction's
+	/// isolation level and read-only flag apply to the inner scope. Validation is
+	/// opt-in:
+	///
+	/// - `validateExistingTransaction` covers `REQUIRED` / `MANDATORY`, default `false`;
+	/// - `validateExistingTransactionForSupports` covers `SUPPORTS`, default `false`.
+	///
+	/// When enabled, a join is rejected if the existing isolation level is weaker
+	/// than the requested one (`READ_UNCOMMITTED < READ_COMMITTED < REPEATABLE_READ <
+	/// SERIALIZABLE`), if the existing level is unknown, or if a read-write definition
+	/// joins a read-only existing transaction.
+	///
+	/// Both flags default to `false`. Enabling both in production is recommended:
+	/// an incompatible inner definition then fails fast instead of silently
+	/// inheriting the outer transaction's isolation.
+	///
 	/// ## Notes
 	///
 	/// - A `PROPAGATION_SUPPORTS` status carries no actual transaction, so

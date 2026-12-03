@@ -62,6 +62,9 @@ import org.springframework.util.Assert;
 /// | `PROPAGATION_NOT_SUPPORTED` | The suspended session cannot be restored | The suspended session is restored |
 /// | Support session release | Not applicable | Released when the scope completes |
 ///
+/// Isolation and read-only validation is opt-in. Both `validateExistingTransaction`
+/// and `validateExistingTransactionForSupports` default to `false`.
+///
 /// ## Differences from AbstractPlatformTransactionManager
 ///
 /// Spring's base class defines the transaction workflow but knows nothing about Army
@@ -75,7 +78,13 @@ import org.springframework.util.Assert;
 /// ```java
 /// ArmySyncLocalSessionTransactionManager manager;
 /// manager = ArmySyncLocalSessionTransactionManager.create(sessionFactory);
+/// manager.setValidateExistingTransaction(true);
+/// manager.setValidateExistingTransactionForSupports(true);
 /// ```
+///
+/// Both validation flags default to `false`. Enable both in production so an
+/// incompatible inner definition fails fast instead of silently inheriting the
+/// outer transaction's isolation.
 ///
 /// Single-statement read:
 ///
@@ -84,6 +93,18 @@ import org.springframework.util.Assert;
 /// public User findUser(long userId) {
 ///     return this.userDao.findById(userId);
 /// }
+/// ```
+///
+/// Programmatic form, with a `TransactionTemplate` configured with this manager:
+///
+/// ```java
+/// final User user;
+/// user = this.transactionTemplate.executeSingle(true,
+///         _ -> this.userDao.findById(userId));
+///
+/// final User requiredUser;
+/// requiredUser = this.transactionTemplate.executeSingleNoNull(true,
+///         _ -> this.userDao.getById(userId));
 /// ```
 ///
 /// The support session is bound for the DAO, but no database transaction is started.
