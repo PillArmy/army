@@ -73,8 +73,6 @@ import java.util.function.Supplier;
 /// @since 0.6.0
 abstract class ArmySession<F extends ArmySessionFactory> implements PackageSession {
 
-    protected static final String PSEUDO_SAVE_POINT = "ARMY_PSEUDO_SAVE_POINT";
-
     protected static final Consumer<ResultStates> OPTIMISTIC_LOCK_VALIDATOR = ArmySession::validateOptimisticLock;
 
 
@@ -132,21 +130,6 @@ abstract class ArmySession<F extends ArmySessionFactory> implements PackageSessi
     @Override
     public final boolean hasTransactionInfo() {
         return obtainTransactionInfo() != null;
-    }
-
-    @Override
-    public final boolean inPseudoTransaction() {
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        }
-        final TransactionInfo info;
-        info = obtainTransactionInfo();
-        return info != null && info.isolation() == Isolation.PSEUDO;
-    }
-
-    @Override
-    public final boolean inAnyTransaction() throws SessionException {
-        return inTransaction() || inPseudoTransaction();
     }
 
     @Override

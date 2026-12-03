@@ -99,7 +99,7 @@ public abstract class SyncSessionTestSupport extends SessionTestSupport {
                 continue;
             }
             session = (SyncLocalSession) parameter;
-            if (session.inAnyTransaction()) {
+            if (session.inTransaction()) {
                 continue;
             }
 
@@ -141,7 +141,7 @@ public abstract class SyncSessionTestSupport extends SessionTestSupport {
                 continue;
             }
             session = (SyncSession) parameter;
-            if (session instanceof SyncLocalSession && session.inAnyTransaction()) {
+            if (session instanceof SyncLocalSession && session.inTransaction()) {
                 if (error == null) {
                     ((SyncLocalSession) session).commit(Option.EMPTY_FUNC);
                 } else {

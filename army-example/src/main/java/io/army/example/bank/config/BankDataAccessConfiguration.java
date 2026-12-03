@@ -87,8 +87,7 @@ public class BankDataAccessConfiguration implements EnvironmentAware {
         manager = ArmySyncLocalTransactionManager.create(sessionFactory);
         manager.setNestedTransactionAllowed(true);
 
-        return manager.setPseudoTransactionAllowed(true)
-                .setUseTransactionLabel(true)
+        return manager.setUseTransactionLabel(true)
                 .setUseDataSourceTimeout(true);
 
 

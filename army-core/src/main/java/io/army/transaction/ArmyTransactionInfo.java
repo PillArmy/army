@@ -106,85 +106,8 @@ final class ArmyTransactionInfo implements TransactionInfo {
     static InfoBuilder infoBuilder(boolean inTransaction, @Nullable Isolation isolation, boolean readOnly) {
         if (isolation == null) {
             throw new NullPointerException("isolation must non-null");
-        } else if (isolation == Isolation.PSEUDO) {
-            throw new IllegalArgumentException("PSEUDO couldn't be created by builder");
         }
         return new ArmyBuilder(inTransaction, isolation, readOnly);
-    }
-
-
-    static TransactionInfo pseudoLocal(final TransactionOption option) {
-        final Map<Option<?>, Object> map = _Collections.hashMap();
-        if (transactionStartMap(map, option) != Isolation.PSEUDO) {
-            throw new IllegalArgumentException("Non-PSEUDO");
-        } else if (!option.isReadOnly()) {
-            throw pseudoMustReadonly();
-        }
-        return new ArmyTransactionInfo(false, Isolation.PSEUDO, true, map);
-    }
-
-
-    /// Create pseudo transaction info for XA transaction start method.
-    static TransactionInfo pseudoStart(final Xid xid, final int flags, final TransactionOption option) {
-
-        final Map<Option<?>, Object> map = _Collections.hashMap();
-        if (transactionStartMap(map, option) != Isolation.PSEUDO) {
-            throw new IllegalArgumentException("Non-PSEUDO");
-        } else if (!option.isReadOnly()) {
-            throw pseudoMustReadonly();
-        }
-        map.put(Option.XID, xid);
-        map.put(Option.XA_FLAGS, flags);
-        map.put(Option.XA_STATES, XaStates.ACTIVE);
-        return new ArmyTransactionInfo(false, Isolation.PSEUDO, true, map);
-    }
-
-
-    /// Create pseudo transaction info for XA transaction end method.
-    static TransactionInfo pseudoEnd(final TransactionInfo info, final int flags) {
-        if (info.inTransaction()
-                || info.isolation() != Isolation.PSEUDO
-                || info.valueOf(Option.XA_STATES) != XaStates.ACTIVE) {
-            throw illegalTransactionIfo();
-        }
-
-        final Map<Option<?>, Object> map;
-
-        map = cloneOptionMap(info);
-
-        map.put(Option.XA_FLAGS, flags);
-        map.put(Option.XA_STATES, XaStates.IDLE);
-
-        return new ArmyTransactionInfo(false, Isolation.PSEUDO, true, map);
-    }
-
-    /// @see #pseudoLocal(TransactionOption)
-    @Nullable
-    private static Isolation transactionStartMap(final Map<Option<?>, Object> map, final TransactionOption option) {
-        map.put(Option.START_MILLIS, System.currentTimeMillis());
-
-        final Integer timeoutMillis;
-        timeoutMillis = option.valueOf(Option.TIMEOUT_MILLIS);
-        if (timeoutMillis != null) {
-            map.put(Option.TIMEOUT_MILLIS, timeoutMillis);
-        }
-
-        final Isolation isolation = option.isolation();
-        map.put(Option.DEFAULT_ISOLATION, (isolation == null || isolation == Isolation.PSEUDO));
-
-        final String name;
-        name = option.valueOf(Option.NAME);
-        if (name != null) {
-            map.put(Option.NAME, name);
-        }
-
-        final String label;
-        label = option.valueOf(Option.LABEL);
-        if (label != null) {
-            map.put(Option.LABEL, label);
-        }
-
-        return isolation;
     }
 
 
@@ -193,7 +116,7 @@ final class ArmyTransactionInfo implements TransactionInfo {
             throw unknownImplementation();
         }
         final ArmyTransactionInfo armyInfo = (ArmyTransactionInfo) info;
-        if (!(armyInfo.inTransaction || armyInfo.isolation == Isolation.PSEUDO)) {
+        if (!armyInfo.inTransaction) {
             throw illegalTransactionIfo();
         }
 
@@ -202,10 +125,6 @@ final class ArmyTransactionInfo implements TransactionInfo {
             map.put(option, armyInfo.optionFunc.apply(option));
         }
         return map;
-    }
-
-    private static IllegalArgumentException pseudoMustReadonly() {
-        return new IllegalArgumentException("PSEUDO must read only.");
     }
 
     private static IllegalArgumentException unknownImplementation() {
@@ -279,7 +198,7 @@ final class ArmyTransactionInfo implements TransactionInfo {
         final Function<Option<?>, ?> optionFunc;
 
         final boolean rollbackOnly;
-        if (!this.inTransaction && this.isolation != Isolation.PSEUDO) {
+        if (!this.inTransaction) {
             rollbackOnly = false;
         } else if ((optionFunc = this.optionFunc) == Option.EMPTY_FUNC) {
             rollbackOnly = false;

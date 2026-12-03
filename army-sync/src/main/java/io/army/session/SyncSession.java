@@ -111,17 +111,13 @@ public sealed interface SyncSession extends PackageSession, Closeable
 
     /// Set a save point.
     /// If {@link Option#NAME} non-null,then use name value set a save point
-    /// If session exists pseudo transaction ,then this method don't access database server.
     /// @param optionFunc option function,see {@link Option#EMPTY_FUNC}
-    /// @return save point :
-    /// 
-    /// - real save point : real transaction
-    /// - pseudo save point : pseudo transaction
+    /// @return save point
     /// 
     /// @throws SessionException throw when
     /// 
     /// - session have closed
-    /// - session not in transaction(real/pseudo)
+    /// - session not in transaction
     /// - set save point failure
     /// 
     Object setSavePoint(Function<Option<?>, ?> optionFunc);
@@ -135,13 +131,12 @@ public sealed interface SyncSession extends PackageSession, Closeable
     void releaseSavePoint(Object savepoint);
 
     /// Release a save point.
-    /// If session exists pseudo transaction ,then this method don't access database server.
     /// @param optionFunc option function,see {@link Option#EMPTY_FUNC}
     /// @throws IllegalArgumentException throw when savepoint is unknown
     /// @throws SessionException         throw when
     /// 
     /// - session have closed
-    /// - session not in transaction(real/pseudo)
+    /// - session not in transaction
     /// - release point failure
     /// 
     void releaseSavePoint(Object savepoint, Function<Option<?>, ?> optionFunc);
@@ -155,13 +150,12 @@ public sealed interface SyncSession extends PackageSession, Closeable
     void rollbackToSavePoint(Object savepoint);
 
     /// Rollback a save point.
-    /// If session exists pseudo transaction ,then this method don't access database server.
     /// @param optionFunc option function,see {@link Option#EMPTY_FUNC}
     /// @throws IllegalArgumentException throw when savepoint is unknown
     /// @throws SessionException         throw when
     /// 
     /// - session have closed
-    /// - session not in transaction(real/pseudo)
+    /// - session not in transaction
     /// - rollback point failure
     /// 
     void rollbackToSavePoint(Object savepoint, Function<Option<?>, ?> optionFunc);

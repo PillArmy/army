@@ -19,7 +19,6 @@ package io.army.spring.sync;
 import io.army.option.Option;
 import io.army.session.*;
 import io.army.transaction.HandleMode;
-import io.army.transaction.Isolation;
 import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import org.jspecify.annotations.Nullable;
@@ -46,8 +45,6 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     private final SyncSessionFactory sessionFactory;
 
     private final SyncSessionContext sessionContext;
-
-    private boolean pseudoTransactionAllowed;
 
     private boolean useTransactionName;
 
@@ -85,16 +82,6 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     public SyncSessionContext getSessionContext() {
         return this.sessionContext;
     }
-
-    public boolean isPseudoTransactionAllowed() {
-        return this.pseudoTransactionAllowed;
-    }
-
-    public ArmySyncLocalTransactionManager setPseudoTransactionAllowed(boolean pseudoTransactionAllowed) {
-        this.pseudoTransactionAllowed = pseudoTransactionAllowed;
-        return this;
-    }
-
 
     public boolean isUseTransactionName() {
         return this.useTransactionName;
@@ -149,7 +136,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     @Override
     protected boolean isExistingTransaction(final Object transaction) throws TransactionException {
         final SyncLocalSession session = ((LocalTransactionObject) transaction).session;
-        return session != null && session.hasTransactionInfo(); // here , use hasTransactionInfo() not inTransaction(),  because perhaps pseudo transaction
+        return session != null && session.hasTransactionInfo();
     }
 
 
@@ -209,15 +196,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
             final int isolationLevel;
             isolationLevel = definition.getIsolationLevel();
 
-
-            final boolean pseudoTransaction;
-            pseudoTransaction = readOnly
-                    && isolationLevel == TransactionDefinition.ISOLATION_DEFAULT
-                    && this.pseudoTransactionAllowed;
-
-            if (pseudoTransaction) {
-                txOptionBuilder.option(Option.ISOLATION, Isolation.PSEUDO);
-            } else if (isolationLevel != TransactionDefinition.ISOLATION_DEFAULT) {
+            if (isolationLevel != TransactionDefinition.ISOLATION_DEFAULT) {
                 txOptionBuilder.option(Option.ISOLATION, SpringUtils.toArmyIsolation(isolationLevel));
             }
 
@@ -225,13 +204,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
             final TransactionInfo info;
             info = session.startTransaction(txOptionBuilder.build(), HandleMode.ERROR_IF_EXISTS);
 
-            if (pseudoTransaction) {
-                assert !info.inTransaction();
-                assert info.isReadOnly();
-                assert info.isolation() == Isolation.PSEUDO;
-            } else {
-                assert info.inTransaction();
-            }
+            assert info.inTransaction();
 
             // 6. bind current session
             TransactionSynchronizationManager.bindResource(this.sessionFactory, session);

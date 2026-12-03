@@ -20,7 +20,6 @@ import io.army.executor.StmtExecutor;
 import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.transaction.HandleMode;
-import io.army.transaction.Isolation;
 import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 
@@ -51,15 +50,11 @@ public sealed interface SyncLocalSession extends SyncSession, PackageSession.Pac
     /// @see #startTransaction(TransactionOption, HandleMode)
     TransactionInfo startTransaction(TransactionOption option);
 
-    /// Start local/pseudo transaction.
+    /// Start local transaction.
     /// 
     /// - Local transaction is supported by database server.
-    /// - Pseudo transaction({@link TransactionOption#isolation()} is {@link Isolation#PSEUDO}) is supported only by army readonly session.
-    /// Pseudo transaction is designed for some framework in readonly transaction,for example
-    /// {@code org.springframework.transaction.PlatformTransactionManager}
     /// 
     /// 
-    /// **NOTE**: if option representing pseudo transaction,then this method don't access database server.
     /// Army prefer to start local transaction with one sql statement or multi-statement( if driver support),because transaction starting should keep atomicity and reduce network overhead.
     /// For example: {@code TransactionOption.option(Isolation.READ_COMMITTED)},MySQL database will execute following sql :
     /// ```sql
@@ -80,19 +75,17 @@ public sealed interface SyncLocalSession extends SyncSession, PackageSession.Pac
     /// - {@link TransactionInfo#valueOf(Option)} with {@link Option#DEFAULT_ISOLATION} always non-null.
     /// - {@link TransactionInfo#valueOf(Option)} with {@link Option#TIMEOUT_MILLIS} always same with option
     /// 
-    /// @param option non-null,if {@link TransactionOption#isolation()} is {@link Isolation#PSEUDO},then start pseudo transaction.
+    /// @param option non-null
     /// @param mode   non-null,
     /// 
     /// - {@link HandleMode#ERROR_IF_EXISTS} :  if session exists transaction then throw {@link SessionException}
     /// - {@link HandleMode#COMMIT_IF_EXISTS} :  if session exists transaction then commit existing transaction.
     /// - {@link HandleMode#ROLLBACK_IF_EXISTS} :  if session exists transaction then rollback existing transaction.
     /// 
-    /// @throws IllegalArgumentException                  throw when pseudo transaction {@link TransactionOption#isReadOnly()} is false.
     /// @throws java.util.ConcurrentModificationException throw when concurrent control transaction
     /// @throws SessionException                          throw when
     /// 
     /// - session have closed
-    /// - pseudo transaction and {@link #isReadonlySession()} is false
     /// - mode is {@link HandleMode#ERROR_IF_EXISTS} and {@link #hasTransactionInfo()} is true
     /// - mode is {@link HandleMode#COMMIT_IF_EXISTS} and commit failure
     /// - mode is {@link HandleMode#ROLLBACK_IF_EXISTS} and rollback failure
@@ -106,15 +99,14 @@ public sealed interface SyncLocalSession extends SyncSession, PackageSession.Pac
     void commit();
 
 
-    /// Execute COMMIT command with dialect option or clear pseudo transaction
+    /// Execute COMMIT command with dialect option
     /// The implementation of this method **perhaps** support some of following :
     /// 
     /// - {@link Option#CHAIN}
     /// - {@link Option#RELEASE}
     /// 
     /// 
-    /// - If session exist pseudo transaction ,then this method clear pseudo transaction only and don't access database server.
-    /// - Else this method always execute COMMIT command with dialect option,even if no transaction,because army is high-level database driver.
+    /// - This method always execute COMMIT command with dialect option,even if no transaction,because army is high-level database driver.
     /// 
     /// You can use {@link #commitIfExists(Function)} instead of this method.
     /// @param optionFunc non-null, dialect option function. see {@link Option#EMPTY_FUNC}
@@ -158,15 +150,14 @@ public sealed interface SyncLocalSession extends SyncSession, PackageSession.Pac
     /// @see #rollback(Function)
     void rollback();
 
-    /// Execute ROLLBACK command with dialect option or clear pseudo transaction
+    /// Execute ROLLBACK command with dialect option
     /// The implementation of this method **perhaps** support some of following :
     /// 
     /// - {@link Option#CHAIN}
     /// - {@link Option#RELEASE}
     /// 
     /// 
-    /// - If session exist pseudo transaction ,then this method clear pseudo transaction only and don't access database server.
-    /// - Else this method always execute ROLLBACK command with dialect option,even if no transaction,because army is high-level database driver.
+    /// - This method always execute ROLLBACK command with dialect option,even if no transaction,because army is high-level database driver.
     /// 
     /// You can use {@link #rollbackIfExists(Function)} instead of this method.
     /// @param optionFunc non-null, dialect option function. see {@link Option#EMPTY_FUNC}

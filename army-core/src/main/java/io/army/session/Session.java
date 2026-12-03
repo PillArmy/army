@@ -64,8 +64,6 @@ public sealed interface Session extends CloseableSpec, SessionSpec permits Local
     /// @throws SessionException throw when session have closed
     boolean inTransaction() throws SessionException;
 
-    boolean inPseudoTransaction();
-
     /// Test session whether hold one  {@link TransactionInfo} instance or not, the instance is current transaction info of this session.
     /// **NOTE** :
     /// 
@@ -80,14 +78,6 @@ public sealed interface Session extends CloseableSpec, SessionSpec permits Local
     /// ```
     /// @return true : session hold one  {@link TransactionInfo} instance.
     boolean hasTransactionInfo();
-
-    /// This method is equivalent to following :
-    /// ```java
-    /// // session is instance of {@link Session}
-    /// session.inTransaction() || session.inPseudoTransaction()
-    /// ```
-    /// @throws SessionException throw when {@link #inTransaction()} throw
-    boolean inAnyTransaction() throws SessionException;
 
     /// Test session is whether rollback only or not.
     /// How to mark {@link Session}'s rollback only status ?

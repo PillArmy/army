@@ -16,7 +16,6 @@
 
 package io.army.transaction;
 
-import io.army.session.Session;
 import io.army.util._Collections;
 import io.army.util._StringUtils;
 
@@ -70,11 +69,6 @@ public final class Isolation {
     /// {@code WHERE} condition, and the first transaction rereads for the
     /// same condition, retrieving the additional "phantom" row in the second read.
     public static final Isolation SERIALIZABLE = from("SERIALIZABLE");
-
-
-    /// A pseudo isolation,this is used by pseudo transaction :
-    /// **NOTE**: Only when  {@link Session#isReadonlySession()} is true, pseudo transaction exists.
-    public static final Isolation PSEUDO = from("PSEUDO");
 
 
     private final String name;

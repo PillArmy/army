@@ -97,8 +97,7 @@ public class PillDataAccessConfiguration implements EnvironmentAware {
 
         return manager.setUseDataSourceTimeout(true)
                 .setUseTransactionName(true)
-                .setUseTransactionLabel(true)
-                .setPseudoTransactionAllowed(true);
+                .setUseTransactionLabel(true);
     }
 
 

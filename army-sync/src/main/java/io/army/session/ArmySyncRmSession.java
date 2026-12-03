@@ -111,21 +111,11 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         }
 
         final TransactionInfo info;
-
-        if (option.isolation() != Isolation.PSEUDO) {
-            info = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
-            assertTransactionInfo(info, option);
-            assert xid.equals(info.valueOf(Option.XID));  // fail ,executor bug
-            assert info.valueOf(Option.XA_STATES) == XaStates.ACTIVE;  // fail ,executor bug
-            assert info.nonNullOf(Option.XA_FLAGS) == flags;  // fail ,executor bug
-
-        } else if (!this.readonly) {
-            throw _Exceptions.writeSessionPseudoTransaction(this);
-        } else if (!option.isReadOnly()) {
-            throw _Exceptions.pseudoWriteError(this, option);
-        } else {
-            info = TransactionInfo.pseudoStart(xid, flags, option);
-        }
+        info = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
+        assertTransactionInfo(info, option);
+        assert xid.equals(info.valueOf(Option.XID));  // fail ,executor bug
+        assert info.valueOf(Option.XA_STATES) == XaStates.ACTIVE;  // fail ,executor bug
+        assert info.nonNullOf(Option.XA_FLAGS) == flags;  // fail ,executor bug
 
         if (this.transactionInfo != null) {
             throw new ConcurrentModificationException();
@@ -165,13 +155,9 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states); // use infoXid
         }
 
-        if (lastInfo.isolation() == Isolation.PSEUDO) {
-            info = TransactionInfo.pseudoEnd(lastInfo, flags);
-        } else {
-            info = ((SyncRmExecutor) this.executor).end(infoXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
+        info = ((SyncRmExecutor) this.executor).end(infoXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
 
-            assertXaEndTransactionInfo(lastInfo, flags, info);
-        }
+        assertXaEndTransactionInfo(lastInfo, flags, info);
 
         if (this.transactionInfo != null) {
             throw new ConcurrentModificationException();
@@ -208,12 +194,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         }
 
         final int flags;
-        if (lastInfo.isolation() == Isolation.PSEUDO) {
-            flags = XA_RDONLY;
-        } else {
-            flags = ((SyncRmExecutor) this.executor).prepare(infoXid, optionFunc, Option.EMPTY_FUNC); // use infoXid
-
-        }
+        flags = ((SyncRmExecutor) this.executor).prepare(infoXid, optionFunc, Option.EMPTY_FUNC); // use infoXid
 
         if (this.transactionInfo != lastInfo) {
             throw new ConcurrentModificationException();
@@ -261,9 +242,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         } else if (this.rollbackOnly || (info.nonNullOf(Option.XA_FLAGS) & TM_FAIL) != 0) {
             // rollback only
             throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-        } else if (info.isolation() == Isolation.PSEUDO) { // one phase commit pseudo transaction
-            this.transactionInfo = null; // clear transactionInfo for one phase commit
-            this.rollbackOnly = false; // clear transactionInfo for one phase commit
         } else {  // one phase commit
 
             ((SyncRmExecutor) this.executor).commit(infoXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
@@ -298,9 +276,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             ((SyncRmExecutor) this.executor).rollback(xid, optionFunc, Option.EMPTY_FUNC);
         } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
             throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, states);
-        } else if (info.isolation() == Isolation.PSEUDO) { // one phase rollback pseudo transaction
-            this.transactionInfo = null; // clear  for one phase rollback
-            this.rollbackOnly = false; // clear  for one phase rollback
         } else {
             ((SyncRmExecutor) this.executor).rollback(infoXid, optionFunc, Option.EMPTY_FUNC);  // use infoXid
             if (this.transactionInfo != info) {

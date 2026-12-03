@@ -38,8 +38,7 @@ public class TypeDataSourceConfig {
         return ArmySyncLocalTransactionManager.create(sessionFactory)
                 .setUseDataSourceTimeout(true)
                 .setUseTransactionName(true)
-                .setUseTransactionLabel(true)
-                .setPseudoTransactionAllowed(true);
+                .setUseTransactionLabel(true);
     }
 
     @Bean

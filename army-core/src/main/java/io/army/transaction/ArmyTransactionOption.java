@@ -38,12 +38,8 @@ final class ArmyTransactionOption implements TransactionOption {
             option = readOnly ? READ_COMMITTED_READ : READ_COMMITTED_WRITE;
         } else if (isolation == Isolation.SERIALIZABLE) {
             option = readOnly ? SERIALIZABLE_READ : SERIALIZABLE_WRITE;
-        } else if (isolation != Isolation.PSEUDO) {
-            option = new ArmyTransactionOption(isolation, readOnly);
-        } else if (readOnly) {
-            option = PSEUDO;
         } else {
-            throw new IllegalArgumentException("pseudo transaction must be readonly.");
+            option = new ArmyTransactionOption(isolation, readOnly);
         }
         return option;
     }
@@ -70,8 +66,6 @@ final class ArmyTransactionOption implements TransactionOption {
     private static final ArmyTransactionOption REPEATABLE_READ_READ = new ArmyTransactionOption(Isolation.REPEATABLE_READ, true);
 
     private static final ArmyTransactionOption SERIALIZABLE_READ = new ArmyTransactionOption(Isolation.SERIALIZABLE, true);
-
-    private static final ArmyTransactionOption PSEUDO = new ArmyTransactionOption(Isolation.PSEUDO, true);
 
 
     final Isolation isolation;
@@ -218,8 +212,6 @@ final class ArmyTransactionOption implements TransactionOption {
             final TransactionOption option;
             if (map.size() == 0) {
                 option = ArmyTransactionOption.option(isolation, readOnly);
-            } else if (isolation == Isolation.PSEUDO && !readOnly) {
-                throw new IllegalArgumentException("PSEUDO must be read only");
             } else {
                 option = new ArmyTransactionOption(isolation, readOnly, map);
             }

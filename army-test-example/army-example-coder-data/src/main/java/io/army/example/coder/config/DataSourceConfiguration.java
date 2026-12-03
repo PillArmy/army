@@ -49,8 +49,7 @@ public class DataSourceConfiguration {
 
         return manager.setUseDataSourceTimeout(true)
                 .setUseTransactionName(true)
-                .setUseTransactionLabel(true)
-                .setPseudoTransactionAllowed(true);
+                .setUseTransactionLabel(true);
     }
 
 

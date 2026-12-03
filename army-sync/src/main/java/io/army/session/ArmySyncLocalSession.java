@@ -23,7 +23,6 @@ import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.result.ChildUpdateException;
 import io.army.transaction.HandleMode;
-import io.army.transaction.Isolation;
 import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import io.army.util._Exceptions;
@@ -100,16 +99,6 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
             throw _Exceptions.sessionClosed(this);
         }
 
-        final boolean startPseudo;
-        startPseudo = option.isolation() == Isolation.PSEUDO;
-        if (startPseudo) {
-            if (!this.readonly) {
-                throw _Exceptions.writeSessionPseudoTransaction(this);
-            } else if (!option.isReadOnly()) {
-                throw _Exceptions.pseudoWriteError(this, option);
-            }
-        }
-
         final TransactionInfo existTransaction = this.transactionInfo;
         if (existTransaction != null) {
             switch (mode) {
@@ -118,19 +107,11 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
                 case COMMIT_IF_EXISTS: {
                     if (isRollbackOnly()) {
                         throw _Exceptions.rollbackOnlyTransaction(this);
-                    } else if (existTransaction.isolation() == Isolation.PSEUDO) {
-                        this.transactionInfo = null; // clear pseudo transaction
-                        this.rollbackOnly = false;
                     }
                 }
                 break;
-                case ROLLBACK_IF_EXISTS: {
-                    if (existTransaction.isolation() == Isolation.PSEUDO) {
-                        this.transactionInfo = null; // clear pseudo transaction
-                        this.rollbackOnly = false;
-                    }
-                }
-                break;
+                case ROLLBACK_IF_EXISTS:
+                    break;
                 default:
                     throw _Exceptions.unexpectedEnum(mode);
 
@@ -139,12 +120,8 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
         } //    if (existTransaction != null)
 
         final TransactionInfo info;
-        if (startPseudo) {
-            info = TransactionInfo.pseudoLocal(option);
-        } else {
-            info = ((SyncLocalExecutor) this.executor).startTransaction(option, mode, Option.EMPTY_FUNC);
-            assertTransactionInfo(info, option);
-        }
+        info = ((SyncLocalExecutor) this.executor).startTransaction(option, mode, Option.EMPTY_FUNC);
+        assertTransactionInfo(info, option);
 
         if (this.transactionInfo != null) {
             throw new ConcurrentModificationException();
@@ -167,14 +144,8 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
             throw _Exceptions.rollbackOnlyTransaction(this);
         }
 
-        final TransactionInfo existingInfo = this.transactionInfo;
-
         final TransactionInfo info;
-        if (existingInfo != null && existingInfo.isolation() == Isolation.PSEUDO) {
-            info = null; // clear pseudo transaction
-        } else {
-            info = commitOrRollback(true, optionFunc);
-        }
+        info = commitOrRollback(true, optionFunc);
         this.transactionInfo = info;
         return info;
     }
@@ -205,14 +176,8 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
             throw _Exceptions.sessionClosed(this);
         }
 
-        final TransactionInfo existingInfo = this.transactionInfo;
-
         final TransactionInfo newInfo;
-        if (existingInfo != null && existingInfo.isolation() == Isolation.PSEUDO) {
-            newInfo = null; // clear pseudo transaction
-        } else {
-            newInfo = commitOrRollback(false, optionFunc);
-        }
+        newInfo = commitOrRollback(false, optionFunc);
 
         this.transactionInfo = newInfo;
         this.rollbackOnly = false;

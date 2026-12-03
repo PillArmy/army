@@ -142,9 +142,6 @@ non-sealed abstract class ArmySyncSession extends ArmySession<ArmySyncSessionFac
 
     @Override
     public final Object setSavePoint(Function<Option<?>, ?> optionFunc) {
-        if (inPseudoTransaction()) {
-            return PSEUDO_SAVE_POINT;
-        }
         try {
             return this.executor.setSavePoint(optionFunc, Option.EMPTY_FUNC);
         } catch (Exception e) {
@@ -159,14 +156,10 @@ non-sealed abstract class ArmySyncSession extends ArmySession<ArmySyncSessionFac
 
     @Override
     public final void releaseSavePoint(final Object savepoint, Function<Option<?>, ?> optionFunc) {
-        if (!inPseudoTransaction()) {
-            try {
-                this.executor.releaseSavePoint(savepoint, optionFunc, Option.EMPTY_FUNC);
-            } catch (Exception e) {
-                throw wrapSessionError(e);
-            }
-        } else if (!PSEUDO_SAVE_POINT.equals(savepoint)) {
-            throw _Exceptions.unknownSavePoint(savepoint);
+        try {
+            this.executor.releaseSavePoint(savepoint, optionFunc, Option.EMPTY_FUNC);
+        } catch (Exception e) {
+            throw wrapSessionError(e);
         }
 
     }
@@ -178,14 +171,10 @@ non-sealed abstract class ArmySyncSession extends ArmySession<ArmySyncSessionFac
 
     @Override
     public final void rollbackToSavePoint(final Object savepoint, Function<Option<?>, ?> optionFunc) {
-        if (!inPseudoTransaction()) {
-            try {
-                this.executor.rollbackToSavePoint(savepoint, optionFunc, Option.EMPTY_FUNC);
-            } catch (Exception e) {
-                throw wrapSessionError(e);
-            }
-        } else if (!PSEUDO_SAVE_POINT.equals(savepoint)) {
-            throw _Exceptions.unknownSavePoint(savepoint);
+        try {
+            this.executor.rollbackToSavePoint(savepoint, optionFunc, Option.EMPTY_FUNC);
+        } catch (Exception e) {
+            throw wrapSessionError(e);
         }
 
     }

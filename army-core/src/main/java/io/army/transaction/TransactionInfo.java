@@ -80,25 +80,10 @@ public interface TransactionInfo extends TransactionSpec {
         return ArmyTransactionInfo.noInTransaction(isolation, readOnly);
     }
 
-    static TransactionInfo pseudoLocal(final TransactionOption option) {
-        return ArmyTransactionInfo.pseudoLocal(option);
-    }
-
-    /// Create pseudo transaction info for XA transaction start method.
-    static TransactionInfo pseudoStart(final Xid xid, final int flags, final TransactionOption option) {
-        return ArmyTransactionInfo.pseudoStart(xid, flags, option);
-    }
-
-
-    /// Create pseudo transaction info for XA transaction end method.
-    static TransactionInfo pseudoEnd(final TransactionInfo info, final int flags) {
-        return ArmyTransactionInfo.pseudoEnd(info, flags);
-    }
-
     /// @throws IllegalArgumentException throw when
     /// 
     /// - info is unknown implementation
-    /// - info's {@link TransactionInfo#inTransaction()} is false and info's {@link TransactionInfo#isolation()} isn't {@link Isolation#PSEUDO}
+    /// - info's {@link TransactionInfo#inTransaction()} is false
     /// 
     static TransactionInfo forRollbackOnly(TransactionInfo info) {
         return ArmyTransactionInfo.forRollbackOnly(info);
