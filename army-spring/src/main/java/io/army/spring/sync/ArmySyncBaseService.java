@@ -19,6 +19,7 @@ package io.army.spring.sync;
 import io.army.dao.SyncBaseDao;
 import org.jspecify.annotations.Nullable;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionCallback;
 
 import java.util.List;
 
@@ -48,54 +49,110 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
     @Nullable
     @Override
     public <T> T get(Class<T> domainClass, Object id) {
-        return this.transactionTemplate.execute(Isolation.READ_COMMITTED, true,
-                _ -> getDao().get(domainClass, id)
-        );
+        final TransactionCallback<T> action;
+        action = _ -> getDao().get(domainClass, id);
+
+        final T t;
+        if (isUseExecuteSingle()) {
+            t = this.transactionTemplate.executeSingle(true, action);
+        } else {
+            t = this.transactionTemplate.execute(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return t;
     }
 
     @Nullable
     @Override
     public <T> T getByUnique(Class<T> domainClass, String fieldName, Object fieldValue) {
-        return this.transactionTemplate.execute(Isolation.READ_COMMITTED, true,
-                _ -> getDao().getByUnique(domainClass, fieldName, fieldValue)
-        );
+        final TransactionCallback<T> action;
+        action = _ -> getDao().getByUnique(domainClass, fieldName, fieldValue);
+
+        final T t;
+        if (isUseExecuteSingle()) {
+            t = this.transactionTemplate.executeSingle(true, action);
+        } else {
+            t = this.transactionTemplate.execute(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return t;
     }
 
     @Nullable
     @Override
     public <T> T findById(Class<T> domainClass, Object id) {
-        return this.transactionTemplate.execute(Isolation.READ_COMMITTED, true,
-                _ -> getDao().findById(domainClass, id)
-        );
+        final TransactionCallback<T> action;
+        action = _ -> getDao().findById(domainClass, id);
+
+        final T t;
+        if (isUseExecuteSingle()) {
+            t = this.transactionTemplate.executeSingle(true, action);
+        } else {
+            t = this.transactionTemplate.execute(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return t;
     }
 
     @Nullable
     @Override
     public <T> T findByUnique(Class<T> domainClass, String fieldName, Object fieldValue) {
-        return this.transactionTemplate.execute(Isolation.READ_COMMITTED, true,
-                _ -> getDao().findByUnique(domainClass, fieldName, fieldValue)
-        );
+        final TransactionCallback<T> action;
+        action = _ -> getDao().findByUnique(domainClass, fieldName, fieldValue);
+
+        final T t;
+        if (isUseExecuteSingle()) {
+            t = this.transactionTemplate.executeSingle(true, action);
+        } else {
+            t = this.transactionTemplate.execute(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return t;
     }
 
     @Override
     public <T> boolean existsById(Class<T> domainClass, Object id) {
-        return this.transactionTemplate.executeNoNull(true,
-                _ -> getDao().existsById(domainClass, id)
-        );
+        final TransactionCallback<Boolean> action;
+        action = _ -> getDao().existsById(domainClass, id);
+
+        final boolean result;
+        if (isUseExecuteSingle()) {
+            result = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            result = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return result;
     }
 
     @Override
     public <T> boolean existsByByField(Class<T> domainClass, String fieldName, Object fieldValue) {
-        return this.transactionTemplate.executeNoNull(true,
-                _ -> getDao().existsByByField(domainClass, fieldName, fieldValue)
-        );
+        final TransactionCallback<Boolean> action;
+        action = _ -> getDao().existsByByField(domainClass, fieldName, fieldValue);
+
+        final boolean result;
+        if (isUseExecuteSingle()) {
+            result = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            result = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return result;
     }
 
     @Override
     public <T> long rowCount(Class<T> domainClass) {
-        return this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true,
-                _ -> getDao().rowCount(domainClass)
-        );
+        final TransactionCallback<Long> action;
+        action = _ -> getDao().rowCount(domainClass);
+
+        final long count;
+        if (isUseExecuteSingle()) {
+            count = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            count = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return count;
     }
 
     @Override
@@ -114,26 +171,55 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
     @Override
     public <T> List<T> findAll(Class<T> domainClass) {
-        return this.transactionTemplate.executeNoNull(true,
-                _ -> getDao().findAll(domainClass)
-        );
+        final TransactionCallback<List<T>> action;
+        action = _ -> getDao().findAll(domainClass);
+
+        final List<T> list;
+        if (isUseExecuteSingle()) {
+            list = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return list;
     }
 
     @Override
     public <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable Boolean asc) {
-        return this.transactionTemplate.executeNoNull(true,
-                _ -> getDao().findAllWithIdSort(domainClass, asc)
-        );
+        final TransactionCallback<List<T>> action;
+        action = _ -> getDao().findAllWithIdSort(domainClass, asc);
+
+        final List<T> list;
+        if (isUseExecuteSingle()) {
+            list = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return list;
     }
 
     @Override
     public <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName, @Nullable Boolean asc) {
-        return this.transactionTemplate.executeNoNull(true,
-                _ -> getDao().findAllWithFieldSort(domainClass, fieldName, asc)
-        );
+        final TransactionCallback<List<T>> action;
+        action = _ -> getDao().findAllWithFieldSort(domainClass, fieldName, asc);
+
+        final List<T> list;
+        if (isUseExecuteSingle()) {
+            list = this.transactionTemplate.executeSingleNoNull(true, action);
+        } else {
+            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+        }
+
+        return list;
     }
 
     protected abstract D getDao();
+
+
+    protected boolean isUseExecuteSingle() {
+        return this.transactionTemplate.isSupportsExecuteSingle();
+    }
 
 
 }
