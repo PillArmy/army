@@ -16,14 +16,10 @@
 
 package io.army.session;
 
-import io.army.option.Option;
-import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import io.army.transaction.Xid;
 
-import java.util.List;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 /// This interface representing blocking RM(Resource Manager) {@link SyncSession} in XA transaction.
 /// This interface extends {@link RmSession} for support XA interface based on
@@ -34,7 +30,7 @@ import java.util.stream.Stream;
 /// The instance of this interface is created by {@link SyncSessionFactory.RmSessionBuilder#build()}.
 /// Application developer can control XA transaction by following methods :
 /// 
-/// - {@link #start(Xid, int, TransactionOption)}
+/// - {@link #start(Xid, int)}
 /// - {@link #end(Xid, int, Function)}
 /// - {@link #prepare(Xid, Function)}
 /// - {@link #commit(Xid, int, Function)}
@@ -54,54 +50,17 @@ import java.util.stream.Stream;
 /// - {@link #startSupportFlags()}
 /// - {@link #endSupportFlags()}
 /// - {@link #recoverSupportFlags()}
-/// - {@link #isSameRm(XaTransactionSupportSpec)}
+/// - {@link #isSameRm(SyncResourceManagerSpec)}
 /// 
 /// @see SyncSessionFactory
 /// @since 0.6.0
-public sealed interface SyncRmSession extends SyncSession, PackageSession.PackageRmSession permits ArmySyncRmSession {
+public sealed interface SyncRmSession extends SyncSession, PackageSession.PackageRmSession, SyncResourceManager,
+        SyncResourceManagerSpec
+        permits ArmySyncRmSession {
 
-    TransactionInfo start(Xid xid);
 
-    TransactionInfo start(Xid xid, int flags);
 
-    TransactionInfo start(Xid xid, int flags, TransactionOption option);
 
-    TransactionInfo end(Xid xid);
-
-    TransactionInfo end(Xid xid, int flags);
-
-    TransactionInfo end(Xid xid, int flags, Function<Option<?>, ?> optionFunc);
-
-    int prepare(Xid xid);
-
-    int prepare(Xid xid, Function<Option<?>, ?> optionFunc);
-
-    void commit(Xid xid);
-
-    void commit(Xid xid, int flags);
-
-    void commit(Xid xid, int flags, Function<Option<?>, ?> optionFunc);
-
-    void rollback(Xid xid);
-
-    void rollback(Xid xid, Function<Option<?>, ?> optionFunc);
-
-    void forget(Xid xid);
-
-    /// @throws SessionException throw when
-    /// 
-    /// - {@link #isSupportForget()} return false
-    /// 
-    /// @see #isSupportForget()
-    void forget(Xid xid, Function<Option<?>, ?> optionFunc);
-
-    List<Xid> recoverList(int flags);
-
-    List<Xid> recoverList(int flags, Function<Option<?>, ?> optionFunc);
-
-    Stream<Xid> recover(int flags);
-
-    Stream<Xid> recover(int flags, Function<Option<?>, ?> optionFunc, StreamOption option);
 
 
 }

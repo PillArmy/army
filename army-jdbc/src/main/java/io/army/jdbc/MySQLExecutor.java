@@ -759,7 +759,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final boolean isSameRm(final Session.XaTransactionSupportSpec s) throws SessionException {
+        public final boolean isSameRm(final SyncResourceManagerSpec s) throws SessionException {
             try {
                 return s instanceof XaRmExecutor
                         && this instanceof XaRmExecutor

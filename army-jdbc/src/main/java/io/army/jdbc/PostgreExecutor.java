@@ -933,7 +933,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final boolean isSameRm(final Session.XaTransactionSupportSpec s) throws SessionException {
+        public final boolean isSameRm(final SyncResourceManagerSpec s) throws SessionException {
             try {
                 return s instanceof XaConnRmExecutor
                         && this instanceof XaConnRmExecutor

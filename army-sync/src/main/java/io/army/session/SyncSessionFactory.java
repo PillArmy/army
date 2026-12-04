@@ -19,13 +19,15 @@ package io.army.session;
 import io.army.executor.ExecutorFactory;
 
 import io.army.lang.Nullable;
+import io.army.transaction.TransactionOption;
+
 import java.io.Closeable;
 
 /// This interface representing blocking {@link SessionFactory}.
 /// The instance of this interface is created by {@link SyncFactoryBuilder}
 /// This interface's underlying api is {@link ExecutorFactory}.
 /// @since 0.6.0
-public sealed interface SyncSessionFactory extends PackageSessionFactory, Closeable permits ArmySyncSessionFactory {
+public sealed interface SyncSessionFactory extends PackageSessionFactory, Closeable permits ArmySyncSessionFactory,ProxySyncSessionFactory {
 
 
     SyncLocalSession localSession();
@@ -40,6 +42,18 @@ public sealed interface SyncSessionFactory extends PackageSessionFactory, Closea
 
     RmSessionBuilder rmBuilder();
 
+    /// Create a JDK dynamic proxy of this factory.
+    ///
+    /// The returned instance implements `ProxySyncSessionFactory` and delegates
+    /// all operations to this factory.
+    ///
+    /// @return a new proxy factory
+    /// @since 0.6.8
+    @Override
+    SyncSessionFactory newProxy();
+
+    @Override
+    SyncSessionFactory unwrap();
 
     /// release all resources (caches,connection pools, etc).
     /// It is the responsibility of the application to ensure that there are no
@@ -59,6 +73,8 @@ public sealed interface SyncSessionFactory extends PackageSessionFactory, Closea
 
 
     interface RmSessionBuilder extends SessionBuilderSpec<RmSessionBuilder, SyncRmSession> {
+
+        RmSessionBuilder transactionOption(@Nullable TransactionOption option);
 
         @Override
         SyncRmSession build() throws SessionException;

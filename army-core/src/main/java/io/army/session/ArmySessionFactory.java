@@ -220,6 +220,12 @@ abstract class ArmySessionFactory implements PackageSessionFactory {
     }
 
     @Override
+    public final boolean isProxy() {
+        // always not proxy
+        return false;
+    }
+
+    @Override
     public final int hashCode() {
         return super.hashCode();
     }

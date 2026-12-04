@@ -49,6 +49,11 @@ public abstract class SpringUtils {
         return new IllegalTransactionStateException(m);
     }
 
+    public static org.springframework.transaction.IllegalTransactionStateException unexpectedTransactionStart(Session session) {
+        String m = String.format("%s transaction have started , please check you code.", session);
+        return new IllegalTransactionStateException(m);
+    }
+
 
     @Nullable
     public static Isolation toArmyIsolation(final int springIsolation) {

@@ -24,7 +24,7 @@ import io.army.session.SyncSession;
 import org.jspecify.annotations.Nullable;
 
 public sealed interface ArmySyncTransactionManager
-        permits AbstractArmySyncTransactionManager, ArmySyncLocalTransactionManager {
+        permits ArmySyncLocalSessionTransactionManager, ArmySyncLocalTransactionManager ,ArmySyncRmTransactionManager{
 
     @Nullable
     SyncSession tryCurrentSession();

@@ -89,6 +89,24 @@ public sealed interface SessionFactory extends CloseableSpec, OptionSpec permits
     boolean isSync();
 
 
+    /// Create a JDK dynamic proxy of this factory.
+    ///
+    /// The returned instance implements `ProxySyncSessionFactory` and delegates
+    /// all operations to this factory.
+    ///
+    /// @return a new proxy factory
+    /// @since 0.6.8
+    SessionFactory newProxy();
+
+    SessionFactory unwrap();
+
+    /// Return whether this factory is a JDK proxy created by {@link #newProxy()}.
+    ///
+    /// @return `true` for a proxy, `false` otherwise
+    /// @since 0.6.8
+    boolean isProxy();
+
+
     interface SessionBuilderSpec<B, R> {
 
         B name(@Nullable String name);

@@ -184,34 +184,4 @@ public sealed interface Session extends CloseableSpec, SessionSpec permits Local
     String toString();
 
 
-    /// This interface is base interface of following :
-    /// 
-    /// - {@link RmSession}
-    /// - RM {@link StmtExecutor}
-    /// 
-    /// **NOTE** : this interface never extends any interface.
-    /// @since 0.6.0
-    interface XaTransactionSupportSpec {
-
-        boolean isSupportForget();
-
-        /// @return the sub set of {@code  #start(Xid, int, TransactionOption)} support flags(bit set).
-        int startSupportFlags();
-
-        /// @return the sub set of {@code #end(Xid, int, Function)} support flags(bit set).
-        int endSupportFlags();
-
-        /// @return the sub set of {@code #commit(Xid, int, Function)} support flags(bit set).
-        int commitSupportFlags();
-
-        /// @return the sub set of {@code #recover(int, Function)} support flags(bit set).
-        int recoverSupportFlags();
-
-
-        /// @throws SessionException throw when underlying database session have closed.
-        boolean isSameRm(XaTransactionSupportSpec s) throws SessionException;
-
-    }
-
-
 }

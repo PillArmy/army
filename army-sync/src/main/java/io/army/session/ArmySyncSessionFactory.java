@@ -21,12 +21,14 @@ import io.army.executor.SyncExecutor;
 import io.army.executor.SyncExecutorFactory;
 import io.army.lang.Nullable;
 import io.army.option.Option;
+import io.army.transaction.TransactionOption;
 import io.army.util._Exceptions;
 
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.Function;
 
 /// This class is a implementation of {@link SyncSessionFactory}.
+///
 /// @since 0.6.0
 final class ArmySyncSessionFactory extends ArmySessionFactory implements SyncSessionFactory {
 
@@ -130,6 +132,17 @@ final class ArmySyncSessionFactory extends ArmySessionFactory implements SyncSes
         return new RmBuilder(this);
     }
 
+    @Override
+    public SyncSessionFactory newProxy() {
+        return ProxySyncSessionFactory.create(this);
+    }
+
+    @Override
+    public SyncSessionFactory unwrap() {
+        // unwrap to self
+        return this;
+    }
+
     @Nullable
     @Override
     public <T> T valueOf(Option<T> option) {
@@ -197,10 +210,17 @@ final class ArmySyncSessionFactory extends ArmySessionFactory implements SyncSes
     static final class RmBuilder extends SyncBuilder<RmSessionBuilder, SyncRmSession>
             implements RmSessionBuilder {
 
+         TransactionOption transactionOption;
+
         private RmBuilder(ArmySyncSessionFactory factory) {
             super(factory);
         }
 
+        @Override
+        public RmSessionBuilder transactionOption(@Nullable TransactionOption option) {
+            this.transactionOption = option;
+            return this;
+        }
 
         @Override
         protected SyncRmSession createSession(String sessionName, boolean readOnly, Function<Option<?>, ?> optionFunc) {

@@ -22,6 +22,7 @@ import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.result.ChildUpdateException;
 import io.army.transaction.*;
+import io.army.util._Assert;
 import io.army.util._Collections;
 import io.army.util._Exceptions;
 import org.slf4j.Logger;
@@ -34,6 +35,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /// This class is a implementation of {@link SyncRmSession}
+///
 /// @see ArmySyncSessionFactory
 /// @since 0.6.0
 non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSession {
@@ -50,6 +52,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
     private static final Logger LOG = LoggerFactory.getLogger(ArmySyncRmSession.class);
 
+    private final TransactionOption transactionOption;
 
     private TransactionInfo transactionInfo;
 
@@ -58,6 +61,12 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     /// private constructor
     private ArmySyncRmSession(ArmySyncSessionFactory.RmBuilder builder) {
         super(builder);
+        final TransactionOption option = builder.transactionOption;
+        if (option == null) {
+            this.transactionOption = TransactionOption.option();
+        } else {
+            this.transactionOption = option;
+        }
         assert this.executor instanceof SyncRmExecutor;
     }
 
@@ -90,18 +99,9 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         }
     }
 
-    @Override
-    public final TransactionInfo start(Xid xid) {
-        return this.start(xid, TM_NO_FLAGS, TransactionOption.option(null, false));
-    }
 
     @Override
-    public final TransactionInfo start(Xid xid, int flags) {
-        return this.start(xid, flags, TransactionOption.option(null, false));
-    }
-
-    @Override
-    public final TransactionInfo start(final @Nullable Xid xid, final int flags, final TransactionOption option) {
+    public final void start(Xid xid, int flags) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         } else if (this.transactionInfo != null) {
@@ -111,32 +111,22 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         }
 
         final TransactionInfo info;
-        info = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
-        assertTransactionInfo(info, option);
-        assert xid.equals(info.valueOf(Option.XID));  // fail ,executor bug
-        assert info.valueOf(Option.XA_STATES) == XaStates.ACTIVE;  // fail ,executor bug
-        assert info.nonNullOf(Option.XA_FLAGS) == flags;  // fail ,executor bug
+        info = ((SyncRmExecutor) this.executor).start(xid, flags, this.transactionOption, Option.EMPTY_FUNC);
+        assertTransactionInfo(info, this.transactionOption);
+        _Assert.isTrue(xid.equals(info.valueOf(Option.XID)), "xid not equal to info.valueOf(Option.XID)");  // fail ,executor bug
+        _Assert.isTrue(info.valueOf(Option.XA_STATES) == XaStates.ACTIVE, "info.valueOf(Option.XA_STATES) not equal to XaStates.ACTIVE");  // fail ,executor bug
+        _Assert.isTrue(info.nonNullOf(Option.XA_FLAGS) == flags, "info.nonNullOf(Option.XA_FLAGS) not equal to flags");  // fail ,executor bug
 
         if (this.transactionInfo != null) {
             throw new ConcurrentModificationException();
         }
         this.transactionInfo = info;
         this.rollbackOnly = false;
-        return info;
     }
 
-    @Override
-    public final TransactionInfo end(Xid xid) {
-        return this.end(xid, TM_NO_FLAGS, Option.EMPTY_FUNC);
-    }
 
     @Override
-    public final TransactionInfo end(Xid xid, int flags) {
-        return this.end(xid, flags, Option.EMPTY_FUNC);
-    }
-
-    @Override
-    public final TransactionInfo end(final @Nullable Xid xid, final int flags, Function<Option<?>, ?> optionFunc) {
+    public final void end(final @Nullable Xid xid, final int flags, Function<Option<?>, ?> optionFunc) {
 
         final TransactionInfo lastInfo = this.transactionInfo, info;
         final XaStates states;
@@ -163,14 +153,9 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw new ConcurrentModificationException();
         }
         this.transactionInfo = info;
-        return info;
+
     }
 
-
-    @Override
-    public final int prepare(Xid xid) {
-        return this.prepare(xid, Option.EMPTY_FUNC);
-    }
 
     @Override
     public final int prepare(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
@@ -203,16 +188,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         this.transactionInfo = null;
         this.rollbackOnly = false;
         return flags;
-    }
-
-    @Override
-    public final void commit(Xid xid) {
-        this.commit(xid, TM_NO_FLAGS, Option.EMPTY_FUNC);
-    }
-
-    @Override
-    public final void commit(Xid xid, int flags) {
-        this.commit(xid, flags, Option.EMPTY_FUNC);
     }
 
     @Override
@@ -255,11 +230,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
-    public final void rollback(Xid xid) {
-        this.rollback(xid, Option.EMPTY_FUNC);
-    }
-
-    @Override
     public final void rollback(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
@@ -289,11 +259,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
-    public final void forget(Xid xid) {
-        this.forget(xid, Option.EMPTY_FUNC);
-    }
-
-    @Override
     public final void forget(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
@@ -309,20 +274,10 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
-    public final List<Xid> recoverList(int flags) {
-        return this.recoverList(flags, Option.EMPTY_FUNC);
-    }
-
-    @Override
     public final List<Xid> recoverList(int flags, Function<Option<?>, ?> optionFunc) {
         try (Stream<Xid> stream = recover(flags, optionFunc, ArmyStreamOptions.DEFAULT)) {
             return stream.collect(Collectors.toCollection(_Collections::arrayList));
         }
-    }
-
-    @Override
-    public final Stream<Xid> recover(int flags) {
-        return this.recover(flags, Option.EMPTY_FUNC, ArmyStreamOptions.DEFAULT);
     }
 
     @Override
@@ -332,6 +287,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         }
         return ((SyncRmExecutor) this.executor).recover(flags, optionFunc, option, Option.EMPTY_FUNC);
     }
+
 
     @Override
     public final boolean isSupportForget() {
@@ -359,7 +315,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
-    public final boolean isSameRm(final XaTransactionSupportSpec s) {
+    public final boolean isSameRm(final SyncResourceManagerSpec s) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }
