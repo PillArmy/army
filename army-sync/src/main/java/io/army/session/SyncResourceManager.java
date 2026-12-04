@@ -19,12 +19,13 @@ package io.army.session;
 import io.army.option.Option;
 import io.army.transaction.Xid;
 
+import java.io.Closeable;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 ///@see SyncResourceManagerSpec
-public interface SyncResourceManager  extends AutoCloseable {
+public interface SyncResourceManager  extends Closeable {
 
     void start(Xid xid, int flags);
 

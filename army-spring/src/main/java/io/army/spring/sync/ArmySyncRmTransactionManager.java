@@ -246,7 +246,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
                     throw new TransactionUsageException(m);
                 }
             } else {
-                session.start(this.transactionManager.newOneBranchXid(), RmSession.TM_NO_FLAGS);
+                session.start(Xid.generateFirstOSI(-1), RmSession.TM_NO_FLAGS);
             }
 
             // bind current session

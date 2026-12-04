@@ -123,7 +123,7 @@ import org.springframework.util.Assert;
 /// @see org.springframework.transaction.jta.JtaTransactionManager
 /// @since 28.03.2003
 @SuppressWarnings("serial")
-public abstract  class AbstractArmySyncTransactionManager
+public abstract class AbstractArmySyncTransactionManager
         implements PlatformTransactionManager, ConfigurableTransactionManager, Serializable {
 
     /// Always activate transaction synchronization, even for "empty" transactions
@@ -1591,12 +1591,20 @@ public abstract  class AbstractArmySyncTransactionManager
         return (int) timeoutMillis;
     }
 
-    protected static void closeResource(final Closeable resource, final Throwable cause) {
+    protected static void closeResource(final Closeable resource, final @Nullable Throwable cause) {
         try {
             resource.close();
         } catch (Throwable closeEx) {
-            cause.addSuppressed(closeEx);
+            if (cause != null) {
+                cause.addSuppressed(closeEx);
+            } else if (closeEx instanceof RuntimeException) {
+                throw (RuntimeException) closeEx;
+            } else {
+                throw new RuntimeException("close resource failed", closeEx);
+            }
+
         }
+
     }
 
 

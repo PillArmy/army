@@ -20,7 +20,6 @@ import io.army.transaction.Xid;
 
 public interface SyncTransactionManager {
 
-    Xid newOneBranchXid();
 
     boolean inTransaction();
 
