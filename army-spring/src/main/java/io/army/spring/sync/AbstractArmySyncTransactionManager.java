@@ -1474,8 +1474,6 @@ public abstract class AbstractArmySyncTransactionManager
     /// @see DefaultTransactionStatus#isLocalRollbackOnly()
     /// @see org.springframework.transaction.TransactionStatus#setRollbackOnly()
     /// @see org.springframework.transaction.UnexpectedRollbackException
-    /// @see jakarta.transaction.UserTransaction#commit()
-    /// @see jakarta.transaction.RollbackException
     protected boolean shouldCommitOnGlobalRollbackOnly() {
         return false;
     }

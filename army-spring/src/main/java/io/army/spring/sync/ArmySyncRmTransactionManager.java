@@ -33,18 +33,43 @@ import java.util.function.Supplier;
 
 /// # ArmySyncRmTransactionManager
 ///
-/// Skeleton of Army's per-RM XA transaction manager.
+/// Army's per-RM XA transaction manager.
 ///
-/// It is created with a global `ArmySyncXaTransactionManager` and a
-/// `SyncSessionFactory`. The manager is intended to:
+/// One instance manages `SyncRmSession` instances for one `SyncSessionFactory`,
+/// and participates in the global transaction owned by an `ArmySyncTmTransactionManager`.
 ///
-/// - obtain the global `Xid` from the XA manager;
-/// - create and bind a `SyncRmSession` for its own session factory;
-/// - start the RM branch with a branch `Xid`;
-/// - leave `commit` / `rollback` to the global XA manager when it participates
-///   in a global transaction.
+/// ## Two modes
 ///
-/// The template methods currently throw `UnsupportedOperationException`.
+/// - **Participating**: `transactionManager.inTransaction()` is true. The manager
+///   creates a session, enlists it with the TM, and binds it under a **proxy**
+///   factory key. `commit` / `rollback` only notify the TM (`branchWorkDone` /
+///   `branchWorkRollback`); the TM owns the branch commit/rollback.
+/// - **Standalone**: no global transaction. The manager starts a one-branch XA
+///   transaction and commits/rolls it back itself.
+///
+/// ## Why the proxy key
+///
+/// `TransactionSynchronizationManager` binds by factory identity. A local
+/// transaction manager binds its `SyncLocalSession` under the original factory;
+/// this manager binds its `SyncRmSession` under a proxy with a distinct identity,
+/// so the two bindings never conflict.
+///
+/// ## Session ownership
+///
+/// In participating mode the TM closes the enlisted session
+/// (`enlist(session, true)`). In standalone mode this manager closes it. A
+/// `SUPPORTS` session is never enlisted; this manager closes it even inside a
+/// global transaction.
+///
+/// ## Usage
+///
+/// ```java
+/// ArmySyncTmTransactionManager tm;
+/// tm = ArmySyncTmTransactionManager.create();
+///
+/// ArmySyncRmTransactionManager rmManager;
+/// rmManager = ArmySyncRmTransactionManager.create(tm, sessionFactory);
+/// ```
 ///
 /// @since 0.6.8
 public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransactionManager implements ArmySyncTransactionManager {
@@ -169,12 +194,10 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         final SyncRmSession session;
         try {
-
-            final TransactionOption option = TransactionOption.option(null, definition.isReadOnly());
-
+            final TransactionOption option;
+            option = TransactionOption.option(null, definition.isReadOnly());
             session = createSession(definition.getName(), definition.isReadOnly(),
                     timeoutMillis(definition.getTimeout()), option);
-
         } catch (SessionException e) {
             throw SpringUtils.wrapSessionError(e);
         }
@@ -251,11 +274,12 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
             // bind current session
             bindSession(txObject, session);
+            txObject.enlisted = true;
 
         } catch (SessionException e) {
             closeResource(session, e);
             throw SpringUtils.wrapSessionError(e);
-        } catch (TransactionUsageException e) {
+        } catch (RuntimeException | Error e) {
             closeResource(session, e);
             throw e;
         }
@@ -276,21 +300,23 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         if (this.transactionManager.inTransaction()) {
             this.transactionManager.branchWorkDone(xid);
-        } else {
-            try {
-                session.end(xid, RmSession.TM_SUCCESS, Option.EMPTY_FUNC);
-            } catch (SessionException e) {
-                throw SpringUtils.wrapSessionError(e);
-            }
-
-            try {
-                session.commit(xid, RmSession.TM_ONE_PHASE, Option.EMPTY_FUNC);
-            } catch (SessionException e) {
-                throw SpringUtils.wrapSessionError(e);
-            }
+            return;
         }
 
+        try {
+            session.end(xid, RmSession.TM_SUCCESS, Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw SpringUtils.wrapSessionError(e);
+        }
 
+        try {
+            session.commit(xid, RmSession.TM_ONE_PHASE, Option.EMPTY_FUNC);
+        } catch (Throwable e) {
+            final String m;
+            m = String.format("one-phase commit failed, xa transaction[%s] is in-doubt.",
+                    status.getTransactionName());
+            throw new UnexpectedRollbackException(m, e);
+        }
     }
 
 
@@ -392,9 +418,13 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject = (RmTransactionObject) transaction;
         final SyncRmSession session = txObject.session;
         if (session != null) {
-            // session will be closed in TransactionManager.
+            // The TM closes a participating session; a support session was never
+            // enlisted, so this manager must close it even inside a global transaction.
+            final boolean close;
+            close = !txObject.enlisted || !this.transactionManager.inTransaction();
             txObject.session = null;
-            if (!this.transactionManager.inTransaction()) {
+            txObject.enlisted = false;
+            if (close) {
                 session.close();
             }
         }
@@ -434,7 +464,11 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
 
     private static Xid getXid(final SyncRmSession session) {
-        final TransactionInfo info = session.transactionInfo();
+        final TransactionInfo info;
+        info = session.transactionInfo();
+        if (info == null) {
+            throw SpringUtils.unexpectedTransactionEnd(session);
+        }
         return info.nonNullOf(Option.XID);
     }
 
@@ -442,6 +476,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     private static final class RmTransactionObject implements SavepointManager, SmartTransactionObject {
 
         private SyncRmSession session;
+
+        private boolean enlisted;
 
         private RmTransactionObject() {
         }
