@@ -50,12 +50,12 @@ import java.util.function.Function;
 /// - {@link #startSupportFlags()}
 /// - {@link #endSupportFlags()}
 /// - {@link #recoverSupportFlags()}
-/// - {@link #isSameRm(SyncResourceManagerSpec)}
+/// - {@link #isSameRm(RmSpec)}
 /// 
 /// @see SyncSessionFactory
 /// @since 0.6.0
 public sealed interface SyncRmSession extends SyncSession, PackageSession.PackageRmSession, SyncResourceManager,
-        SyncResourceManagerSpec
+        RmSpec
         permits ArmySyncRmSession {
 
 

@@ -14,14 +14,16 @@
  * limitations under the License.
  */
 
-package io.army.session;
+package io.army.executor;
 
-import io.army.executor.DataAccessException;
+import io.army.session.RmSession;
 
 /// Exception thrown by the RmSession for XA resource manager errors.
 /// @see RmSession
 /// @since 0.6.0
-public class RmSessionException extends DataAccessException {
+public final class RmException extends DataAccessException {
+
+
 
 
     /// The inclusive lower bound of the rollback codes.
@@ -105,21 +107,18 @@ public class RmSessionException extends DataAccessException {
     private final int xaCode;
 
 
-    public RmSessionException(String message, int xaCode) {
-        super(message);
-        this.xaCode = xaCode;
-    }
-
-    public RmSessionException(String message, Throwable cause, int xaCode) {
+    public RmException(String message, Throwable cause, int xaCode) {
         super(message, cause);
         this.xaCode = xaCode;
     }
 
-
-
-    public final int getXaCode() {
-        return this.xaCode;
+    public RmException(String message, int xaCode) {
+        super(message);
+        this.xaCode = xaCode;
     }
 
 
+    public int getXaCode() {
+        return xaCode;
+    }
 }

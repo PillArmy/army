@@ -23,7 +23,6 @@ import io.army.result.CurrentRecord;
 import io.army.result.ResultStates;
 import io.army.result.SyncBatchQuery;
 import io.army.session.RmSession;
-import io.army.session.RmSessionException;
 import io.army.session.StreamOption;
 import io.army.session.SyncStmtOption;
 import io.army.spec.CloseableSpec;
@@ -123,9 +122,9 @@ public interface SyncExecutor extends StmtExecutor, AutoCloseable {
     /// @since 0.6.0
     interface XaTransactionSpec {
 
-        TransactionInfo start(Xid xid, int flags, TransactionOption option, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        TransactionInfo start(Xid xid, int flags, TransactionOption option, Function<Option<?>, ?> sessionFunc) throws RmException;
 
-        TransactionInfo end(Xid xid, int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        TransactionInfo end(Xid xid, int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException;
 
         /// @param xid        target transaction xid
         /// @param optionFunc dialect option function
@@ -134,22 +133,22 @@ public interface SyncExecutor extends StmtExecutor, AutoCloseable {
         /// - {@link RmSession#XA_OK} :  prepared
         /// - {@link RmSession#XA_RDONLY} : appropriate transaction is readonly and have committed with one phase
         /// 
-        /// @throws RmSessionException throw when
+        /// @throws RmException throw when
         /// 
         /// - xid and appropriate transaction not match
         /// - appropriate transaction {@link XaStates} isn't {@link XaStates#IDLE}
         /// - appropriate transaction is rollback only ,for example : current transaction's {@link RmSession#TM_FAIL} is set
         /// - database server response error message
         /// 
-        int prepare(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        int prepare(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException;
 
-        void commit(Xid xid, int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        void commit(Xid xid, int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException;
 
-        void rollback(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        void rollback(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException;
 
-        void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException;
 
-        Stream<Xid> recover(int flags, Function<Option<?>, ?> optionFunc, StreamOption option, Function<Option<?>, ?> sessionFunc) throws RmSessionException;
+        Stream<Xid> recover(int flags, Function<Option<?>, ?> optionFunc, StreamOption option, Function<Option<?>, ?> sessionFunc) throws RmException;
 
 
     }

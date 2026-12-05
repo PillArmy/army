@@ -20,6 +20,8 @@ import io.army.option.Option;
 import io.army.spec.OptionSpec;
 
 import io.army.lang.Nullable;
+import io.army.transaction.Xid;
+
 import java.util.Set;
 import java.util.function.Function;
 
@@ -27,14 +29,19 @@ import java.util.function.Function;
 /// This class representing server error message.
 /// Throw(or emit) when database server response error message.
 /// @since 0.6.0
-public final class ServerException extends DriverException implements OptionSpec {
+public final   class ServerException extends DriverException implements OptionSpec {
+
+      public static ServerException create(Throwable cause, @Nullable String sqlState, int vendorCode,
+                                           Function<Option<?>, ?> optionFunc, Set<Option<?>> optionSet) {
+           return new ServerException(cause, sqlState, vendorCode, optionFunc, optionSet);
+      }
 
     private final Function<Option<?>, ?> optionFunc;
 
     private final Set<Option<?>> optionSet;
 
 
-    public ServerException(Throwable cause, @Nullable String sqlState, int vendorCode,
+     ServerException(Throwable cause, @Nullable String sqlState, int vendorCode,
                            Function<Option<?>, ?> optionFunc, Set<Option<?>> optionSet) {
         super(cause, sqlState, vendorCode);
         this.optionFunc = optionFunc;

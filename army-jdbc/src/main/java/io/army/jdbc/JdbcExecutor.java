@@ -23,10 +23,7 @@ import io.army.criteria.TypedSelection;
 import io.army.dialect.MappingHandler;
 import io.army.dialect.TypeMappingBundle;
 import io.army.dialect._Constant;
-import io.army.executor.DataAccessException;
-import io.army.executor.DriverException;
-import io.army.executor.StmtExecutor;
-import io.army.executor.SyncExecutor;
+import io.army.executor.*;
 import io.army.lang.Nullable;
 import io.army.mapping.*;
 import io.army.meta.FieldMeta;
@@ -806,11 +803,11 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
     }
 
     final ArmyException handleRmException(final Exception cause) {
-        if (cause instanceof RmSessionException) {
+        if (cause instanceof RmException) {
             return (ArmyException) cause;
         }
         // TODO
-        return new RmSessionException(cause.getMessage(), cause, RmSessionException.XAER_RMERR);
+        return new RmException(cause.getMessage(), cause, RmException.XAER_RMERR);
     }
 
 

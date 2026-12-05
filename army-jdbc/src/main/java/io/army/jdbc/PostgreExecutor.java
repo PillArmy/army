@@ -18,10 +18,7 @@ package io.army.jdbc;
 
 import io.army.dialect.Database;
 import io.army.dialect._Constant;
-import io.army.executor.DataAccessException;
-import io.army.executor.SyncExecutor;
-import io.army.executor.SyncLocalExecutor;
-import io.army.executor.SyncRmExecutor;
+import io.army.executor.*;
 import io.army.lang.Nullable;
 import io.army.mapping.MappingType;
 import io.army.option.Option;
@@ -713,7 +710,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
         /// @see <a href="https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-DEFAULT-TRANSACTION-ISOLATION">default_transaction_isolation</a>
         @Override
         public final TransactionInfo start(final Xid xid, final int flags, TransactionOption option, Function<Option<?>, ?> sessionFunc)
-                throws RmSessionException {
+                throws RmException {
 
             final TransactionInfo info = this.transactionInfo;
             final XaStates states;
@@ -732,7 +729,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             if (!_StringUtils.hasText(xid.getGtrid())) {
                 throw _Exceptions.xaGtridNoText();
             } else if ((flags & RmSession.TM_SUSPEND) != 0) {
-                throw new RmSessionException("suspend/resume not implemented", RmSessionException.XAER_RMERR);
+                throw new RmException("suspend/resume not implemented", RmException.XAER_RMERR);
             } else if (flags == RmSession.TM_NO_FLAGS) {
                 newInfo = startLocalTransaction(xid, flags, option);  // postgre use local transaction
             } else if (flags != RmSession.TM_JOIN) {
@@ -742,7 +739,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             } else {
                 String m = String.format("Invalid protocol state requested. Attempted transaction interleaving is not supported. xid=%s, currentXid=%s, state=%s, flags=%s",
                         xid, infoXid, states, flags);
-                throw new RmSessionException(m, RmSessionException.XAER_RMERR);
+                throw new RmException(m, RmException.XAER_RMERR);
             }
 
             this.transactionInfo = newInfo;
@@ -751,7 +748,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
 
         @Override
         public final TransactionInfo end(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc)
-                throws RmSessionException {
+                throws RmException {
 
             final TransactionInfo info = this.transactionInfo;
             final Xid infoXid;
@@ -760,7 +757,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             } else if (info.valueOf(Option.XA_STATES) != XaStates.ACTIVE) {
                 throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, info.nonNullOf(Option.XA_STATES));
             } else if ((flags & RmSession.TM_SUSPEND) != 0) {
-                throw new RmSessionException("suspend/resume not implemented", RmSessionException.XAER_RMERR);
+                throw new RmException("suspend/resume not implemented", RmException.XAER_RMERR);
             } else if (flags != RmSession.TM_SUCCESS && flags != RmSession.TM_FAIL) {
                 throw _Exceptions.xaInvalidFlag(flags, "end");
             }
@@ -774,7 +771,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
 
         /// @see <a href="https://www.postgresql.org/docs/current/sql-prepare-transaction.html">PREPARE TRANSACTION</a>
         @Override
-        public final int prepare(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException {
+        public final int prepare(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException {
 
             final TransactionInfo info = this.transactionInfo;
 
@@ -811,7 +808,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
         /// @see <a href="https://www.postgresql.org/docs/current/sql-commit.html">COMMIT</a>
         @Override
         public final void commit(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc)
-                throws RmSessionException {
+                throws RmException {
 
             if (flags != RmSession.TM_ONE_PHASE && flags != RmSession.TM_NO_FLAGS) {
                 throw _Exceptions.xaInvalidFlag(flags, "commit");
@@ -851,7 +848,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
         /// @see <a href="https://www.postgresql.org/docs/current/sql-rollback-prepared.html">ROLLBACK PREPARED</a>
         /// @see <a href="https://www.postgresql.org/docs/current/sql-rollback.html">ROLLBACK</a>
         @Override
-        public final void rollback(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException {
+        public final void rollback(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException {
 
             final TransactionInfo info = this.transactionInfo;
 
@@ -885,13 +882,13 @@ abstract class PostgreExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException {
+        public final void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException {
             throw _Exceptions.xaDontSupportForget(Database.PostgreSQL);
         }
 
         @Override
         public final Stream<Xid> recover(int flags, Function<Option<?>, ?> optionFunc, StreamOption option, Function<Option<?>, ?> sessionFunc)
-                throws RmSessionException {
+                throws RmException {
 
             final Stream<Xid> stream;
             if (flags == RmSession.TM_END_RSCAN) {
@@ -933,7 +930,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final boolean isSameRm(final SyncResourceManagerSpec s) throws SessionException {
+        public final boolean isSameRm(final RmSpec s) throws SessionException {
             try {
                 return s instanceof XaConnRmExecutor
                         && this instanceof XaConnRmExecutor

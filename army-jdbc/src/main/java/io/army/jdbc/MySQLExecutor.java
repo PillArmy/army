@@ -19,10 +19,7 @@ package io.army.jdbc;
 import com.mysql.cj.MysqlType;
 import io.army.dialect.Database;
 import io.army.dialect._Constant;
-import io.army.executor.DataAccessException;
-import io.army.executor.ExecutorSupport;
-import io.army.executor.SyncLocalExecutor;
-import io.army.executor.SyncRmExecutor;
+import io.army.executor.*;
 import io.army.lang.Nullable;
 import io.army.mapping.MappingType;
 import io.army.meta.ServerMeta;
@@ -507,7 +504,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
         /// @see <a href="https://dev.mysql.com/doc/refman/8.0/en/xa-statements.html">XA Transaction SQL Statements</a>
         @Override
         public final TransactionInfo start(final Xid xid, final int flags, final TransactionOption option, Function<Option<?>, ?> sessionFunc)
-                throws RmSessionException {
+                throws RmException {
 
             if (this.transactionInfo != null) {
                 throw _Exceptions.xaBusyOnOtherTransaction();
@@ -715,7 +712,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmSessionException {
+        public final void forget(Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException {
             throw _Exceptions.xaDontSupportForget(Database.MySQL);
         }
 
@@ -759,7 +756,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
         }
 
         @Override
-        public final boolean isSameRm(final SyncResourceManagerSpec s) throws SessionException {
+        public final boolean isSameRm(final RmSpec s) throws SessionException {
             try {
                 return s instanceof XaRmExecutor
                         && this instanceof XaRmExecutor

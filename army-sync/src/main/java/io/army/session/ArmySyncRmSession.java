@@ -315,7 +315,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
-    public final boolean isSameRm(final SyncResourceManagerSpec s) {
+    public final boolean isSameRm(final RmSpec s) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }

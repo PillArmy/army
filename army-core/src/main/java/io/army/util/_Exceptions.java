@@ -33,6 +33,7 @@ import io.army.dialect._SqlContext;
 import io.army.env.ArmyKey;
 import io.army.env.EscapeMode;
 import io.army.executor.DataAccessException;
+import io.army.executor.RmException;
 import io.army.lang.Nullable;
 import io.army.mapping.MappingType;
 import io.army.meta.*;
@@ -884,79 +885,79 @@ public abstract class _Exceptions {
         return new TransactionUsageException(m);
     }
 
-    public static RmSessionException xidIsNull() {
-        return new RmSessionException("xid must be non-null", RmSessionException.XAER_INVAL);
+    public static RmException xidIsNull() {
+        return new  RmException("xid must be non-null", RmException.XAER_INVAL);
     }
 
 
-    public static RmSessionException xaGtridNoText() {
-        return new RmSessionException("gtrid of xid must have text.", RmSessionException.XAER_NOTA);
+    public static RmException xaGtridNoText() {
+        return new RmException("gtrid of xid must have text.", RmException.XAER_NOTA);
     }
 
-    public static RmSessionException xaBqualNonNullAndNoText() {
-        return new RmSessionException("bqual of xid non-null and no text.", RmSessionException.XAER_NOTA);
+    public static RmException xaBqualNonNullAndNoText() {
+        return new RmException("bqual of xid non-null and no text.", RmException.XAER_NOTA);
     }
 
-    public static RmSessionException xaGtridBeyond64Bytes() {
-        return new RmSessionException("bytes length of gtrid beyond 64 bytes.", RmSessionException.XAER_NOTA);
+    public static RmException xaGtridBeyond64Bytes() {
+        return new RmException("bytes length of gtrid beyond 64 bytes.", RmException.XAER_NOTA);
     }
 
-    public static RmSessionException xaBusyOnOtherTransaction() {
-        return new RmSessionException("session is busy with another transaction", RmSessionException.XAER_PROTO);
+    public static RmException xaBusyOnOtherTransaction() {
+        return new RmException("session is busy with another transaction", RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaDontSupportForget(Database database) {
+    public static RmException xaDontSupportForget(Database database) {
         String m = String.format("%s don't support forget method.", database.name());
-        return new RmSessionException(m, RmSessionException.XAER_RMERR);
+        return new RmException(m, RmException.XAER_RMERR);
     }
 
-    public static RmSessionException xaInvalidFlag(final int flags, final String method) {
+    public static RmException xaInvalidFlag(final int flags, final String method) {
         String m = String.format("XA invalid flag[%s] for method %s", Integer.toBinaryString(flags), method);
-        return new RmSessionException(m, RmSessionException.XAER_INVAL);
+        return new RmException(m, RmException.XAER_INVAL);
     }
 
-    public static RmSessionException xaBqualBeyond64Bytes() {
-        return new RmSessionException("bytes length of bqual beyond 64 bytes.", RmSessionException.XAER_NOTA);
+    public static RmException xaBqualBeyond64Bytes() {
+        return new RmException("bytes length of bqual beyond 64 bytes.", RmException.XAER_NOTA);
     }
 
-    public static RmSessionException xaTowPhaseXidConflict(Xid xid) {
+    public static RmException xaTowPhaseXidConflict(Xid xid) {
         String m = String.format("xid[%s] tow phase commit conflict with current transaction.", xid);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaNonCurrentTransaction(@Nullable Xid xid) {
+    public static RmException xaNonCurrentTransaction(@Nullable Xid xid) {
         String m = String.format("xid[%s] not current transaction.", xid);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaTransactionDontSupportEndCommand(@Nullable Xid xid, XaStates states) {
+    public static RmException xaTransactionDontSupportEndCommand(@Nullable Xid xid, XaStates states) {
         String m = String.format("%s %s don't support end command", xid, states);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaStatesDontSupportPrepareCommand(@Nullable Xid xid, XaStates states) {
+    public static RmException xaStatesDontSupportPrepareCommand(@Nullable Xid xid, XaStates states) {
         String m = String.format("%s %s don't support prepare command", xid, states);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaStatesDontSupportCommitCommand(@Nullable Xid xid, XaStates states) {
+    public static RmException xaStatesDontSupportCommitCommand(@Nullable Xid xid, XaStates states) {
         String m = String.format("%s %s don't support commit command", xid, states);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaStatesDontSupportRollbackCommand(@Nullable Xid xid, XaStates states) {
+    public static RmException xaStatesDontSupportRollbackCommand(@Nullable Xid xid, XaStates states) {
         String m = String.format("%s %s don't support rollback command", xid, states);
-        return new RmSessionException(m, RmSessionException.XAER_PROTO);
+        return new RmException(m, RmException.XAER_PROTO);
     }
 
-    public static RmSessionException xaTransactionRollbackOnly(@Nullable Xid xid) {
+    public static RmException xaTransactionRollbackOnly(@Nullable Xid xid) {
         String m = String.format("%s is rollback-only.", xid);
-        return new RmSessionException(m, RmSessionException.XA_RBROLLBACK);
+        return new RmException(m, RmException.XA_RBROLLBACK);
     }
 
-    public static RmSessionException xaDontSupportForget(RmSession session) {
+    public static RmException xaDontSupportForget(RmSession session) {
         String m = String.format("%s don't support forget command", session);
-        return new RmSessionException(m, RmSessionException.XAER_RMERR);
+        return new RmException(m, RmException.XAER_RMERR);
     }
 
     public static TransactionException existsTransaction(Session session) {

@@ -29,7 +29,7 @@ package io.army.session;
 /// <a href="http://www.opengroup.org/public/pubs/catalog/c193.htm">The XA Specification</a>,
 /// here ,you can download the pdf about The XA Specification.
 /// @since 0.6.0
-public sealed interface RmSession extends Session, SyncResourceManagerSpec permits PackageSession.PackageRmSession {
+public sealed interface RmSession extends Session, RmSpec permits PackageSession.PackageRmSession {
 
 
 

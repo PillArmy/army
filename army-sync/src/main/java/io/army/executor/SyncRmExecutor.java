@@ -16,7 +16,7 @@
 
 package io.army.executor;
 
-import io.army.session.SyncResourceManagerSpec;
+import io.army.session.RmSpec;
 
 import java.util.function.Function;
 
@@ -24,7 +24,7 @@ import java.util.function.Function;
 /// @since 0.6.0
 public interface SyncRmExecutor extends SyncExecutor,
         SyncExecutor.XaTransactionSpec,
-        SyncResourceManagerSpec {
+        RmSpec {
 
 
 }
