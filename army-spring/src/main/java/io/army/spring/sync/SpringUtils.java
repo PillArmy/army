@@ -24,6 +24,8 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.TransactionDefinition;
 
 import io.army.lang.Nullable;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.TransactionStatus;
 
 public abstract class SpringUtils {
 
@@ -33,6 +35,10 @@ public abstract class SpringUtils {
 
 
     public static NestedRuntimeException wrapSessionError(SessionException ex) {
+        return wrapSessionError(ex, null);
+    }
+
+    public static NestedRuntimeException wrapSessionError(SessionException ex, @Nullable String txLabel) {
         return new org.springframework.dao.DataAccessException(ex.getMessage(), ex) {
 
         };
@@ -52,6 +58,20 @@ public abstract class SpringUtils {
     public static org.springframework.transaction.IllegalTransactionStateException unexpectedTransactionStart(Session session) {
         String m = String.format("%s transaction have started , please check you code.", session);
         return new IllegalTransactionStateException(m);
+    }
+
+
+    public static RuntimeException handleTransactionError(Exception cause, @Nullable String txLabel) {
+        final RuntimeException error;
+        if (cause instanceof TransactionException e) {
+            error = e;
+        } else if (cause instanceof SessionException e) {
+            error = wrapSessionError(e, txLabel);
+        } else {
+            String m = String.format("transaction[label:%s] error, %s", txLabel, cause.getMessage());
+            error = new RuntimeException(m, cause);
+        }
+        return error;
     }
 
 

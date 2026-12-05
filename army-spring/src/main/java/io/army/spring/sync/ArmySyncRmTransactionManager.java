@@ -75,7 +75,7 @@ import java.util.function.Supplier;
 public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransactionManager implements ArmySyncTransactionManager {
 
     public static ArmySyncRmTransactionManager create(
-            final SyncTransactionManager transactionManager,
+            final SyncXaTransactionManager transactionManager,
             final SyncSessionFactory sessionFactory) {
         Assert.notNull(transactionManager, "transactionManager required");
         Assert.notNull(sessionFactory, "sessionFactory required");
@@ -83,7 +83,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         return new ArmySyncRmTransactionManager(transactionManager, sessionFactory);
     }
 
-    private final SyncTransactionManager transactionManager;
+    private final SyncXaTransactionManager transactionManager;
 
     private final Supplier<SyncSessionFactory.RmSessionBuilder> rmSessionBuilderSupplier;
 
@@ -100,7 +100,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     private boolean useDatabaseSessionName;
 
     private ArmySyncRmTransactionManager(
-            final SyncTransactionManager transactionManager,
+            final SyncXaTransactionManager transactionManager,
             final SyncSessionFactory sessionFactory) {
         this.transactionManager = transactionManager;
         this.rmSessionBuilderSupplier = sessionFactory::rmBuilder;

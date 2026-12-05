@@ -14,19 +14,21 @@
  * limitations under the License.
  */
 
-package io.army.session;
+package io.army.spring.sync;
 
+import io.army.session.SyncResourceManager;
 import io.army.transaction.Xid;
+import org.springframework.transaction.TransactionException;
 
-public interface SyncTransactionManager {
+public interface SyncXaTransactionManager {
 
 
     boolean inTransaction();
 
-    void enlist(SyncResourceManager rm,boolean closeOnTmEnd)throws IllegalTransactionStateException;
+    void enlist(SyncResourceManager rm, boolean closeOnTmEnd) throws TransactionException;
 
-    void branchWorkDone(Xid xid)throws IllegalTransactionStateException;
+    void branchWorkDone(Xid xid) throws TransactionException;
 
-    void branchWorkRollback(Xid xid)throws IllegalTransactionStateException;
+    void branchWorkRollback(Xid xid) throws TransactionException;
 
 }

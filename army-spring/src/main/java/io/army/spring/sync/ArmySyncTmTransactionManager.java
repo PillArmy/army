@@ -17,18 +17,11 @@
 package io.army.spring.sync;
 
 import io.army.option.Option;
-import io.army.session.RmSession;
-import io.army.session.SessionException;
-import io.army.session.SyncResourceManager;
-import io.army.session.SyncResourceManagerSpec;
-import io.army.session.SyncTransactionManager;
-import io.army.transaction.TransactionSystemException;
+import io.army.session.*;
 import io.army.transaction.Xid;
 import org.jspecify.annotations.Nullable;
+import org.springframework.transaction.*;
 import org.springframework.transaction.IllegalTransactionStateException;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionException;
-import org.springframework.transaction.TransactionSuspensionNotSupportedException;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.SmartTransactionObject;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -92,7 +85,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 ///
 /// @since 0.6.8
 public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransactionManager
-        implements SyncTransactionManager {
+        implements SyncXaTransactionManager {
 
     public static ArmySyncTmTransactionManager create() {
         return new ArmySyncTmTransactionManager();
@@ -106,44 +99,6 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     private ArmySyncTmTransactionManager() {
     }
 
-
-    /// Create a Xid for a single-branch transaction.
-    ///
-    /// @return a one-branch Xid
-    /// @see #newXid(boolean)
-    public Xid newOneBranchXid() {
-        return newXid(true);
-    }
-
-    /// Create a new XA `Xid`.
-    ///
-    /// `gtrid` is a random UUID, so every global transaction gets a unique id even
-    /// across JVMs. The values fit the XA limits: `gtrid` is 36 bytes and `bqual`
-    /// is at most 64 bytes. `formatId` is a fixed non-negative value and is never
-    /// `-1`, which XA reserves for a null Xid.
-    ///
-    /// @param oneBranch `true` if the global transaction has exactly one branch:
-    ///                   the returned Xid is the branch Xid and uses the fixed
-    ///                   `bqual` `"0"`. `false` if the global transaction may have
-    ///                   multiple branches: the returned Xid is the first branch
-    ///                   Xid and uses a unique `bqual`; its `gtrid` is the global
-    ///                   transaction id, and the other branch Xids must reuse that
-    ///                   `gtrid` with their own unique branch qualifiers.
-    /// @return a new Xid
-    /// @since 0.6.8
-    public Xid newXid(final boolean oneBranch) {
-        final String gtrid;
-        gtrid = UUID.randomUUID().toString();
-
-        final String bqual;
-        if (oneBranch) {
-            bqual = "0";
-        } else {
-            bqual = UUID.randomUUID().toString();
-        }
-
-        return Xid.from(gtrid, bqual, XID_FORMAT_ID);
-    }
 
     @Override
     public boolean inTransaction() {
@@ -159,22 +114,28 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
 
         final int bqual;
         bqual = rmManager.bqualCounter.getAndAdd(1);
+
         final Xid xid;
         xid = Xid.from(rmManager.gtrid, Integer.toString(bqual), XID_FORMAT_ID);
+
         final RmStatus rmStatus;
         rmStatus = new RmStatus(rm, closeOnTmEnd, xid);
 
         if (rmManager.rmStatusMap.putIfAbsent(xid, rmStatus) != null) {
-            throw new IllegalTransactionStateException(
-                    String.format("xid[%s] is already enlisted.", xid));
+            rmManager.rollbackOnly = true;
+            String m = String.format("txLabel[%s] rm[%s] xid[%s] is already enlisted.", rmManager.txLabel, rm, xid);
+            throw new IllegalTransactionStateException(m);
         }
 
         try {
             rm.start(xid, RmSession.TM_NO_FLAGS);
             rmStatus.state = State.STARTED;
-        } catch (Throwable e) {
-            rmManager.rmStatusMap.remove(xid);
-            throw new TransactionSystemException(errorMessage(rmManager, "enlist"), e);
+        } catch (Exception e) {
+            rmManager.rollbackOnly = true;
+            throw txSystemInvokeError(rmManager, rmStatus, "start", RmSession.TM_NO_FLAGS, e);
+        } catch (Error e) {
+            rmManager.rollbackOnly = true;
+            throw e;
         }
     }
 
@@ -257,37 +218,29 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             return;
         }
 
-        try {
-            Throwable error;
-            error = endAllRmIfNedd(rmManager, rmStatuses, RmSession.TM_SUCCESS);
+        RuntimeException error;
+        error = endAllRmIfNeed(rmManager, rmStatuses, RmSession.TM_SUCCESS);
 
-            if (error == null) {
-                if (rmCount == 1) {
-                    error = commitRm(rmManager, rmStatuses.iterator().next(), RmSession.TM_ONE_PHASE);
-                } else {
-                    error = prepareAllRm(rmManager, rmStatuses);
-                }
+        if (error == null) {
+            if (rmCount == 1) {
+                error = commitRm(rmManager, rmStatuses.iterator().next(), RmSession.TM_ONE_PHASE);
+            } else {
+                error = prepareAllRm(rmManager, rmStatuses);
             }
-
-            if (error == null && rmCount > 1) {
-                commitAllRm(rmManager, rmStatuses);
-            }
-
-            if (error != null) {
-                throw error;
-            }
-        } catch (TransactionException e) {
-            // ensure rollback
-            String m = String.format("txLabel[%s] commit failed.", rmManager.txLabel);
-            throw new RuntimeException(m, e);
-        } catch (Exception e) {
-            String m = String.format("txLabel[%s] commit failed.", rmManager.txLabel);
-            throw new RuntimeException(m, e);
-        } catch (Throwable e) {
-            throw (Error) e;
         }
 
+        if (error != null) {
+            final Exception rollbackError;
+            rollbackError = rollbackAllRm(rmManager, rmStatuses);
+            if (rollbackError != null) {
+                error.addSuppressed(rollbackError);
+            }
+            throw error;
+        }
 
+        if (rmCount > 1) {
+            commitAllRm(rmManager, rmStatuses);
+        }
     }
 
     @Override
@@ -301,7 +254,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         try {
             Throwable mainError = null;
             final Throwable endError, rollbackError;
-            endError = endAllRmIfNedd(rmManager, rmStatuses, RmSession.TM_FAIL);
+            endError = endAllRmIfNeed(rmManager, rmStatuses, RmSession.TM_FAIL);
             rollbackError = rollbackAllRm(rmManager, rmStatuses);
 
             if (endError != null) {
@@ -346,10 +299,12 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             throw new IllegalTransactionStateException("rmManager null.");
         }
 
-        final Throwable error;
-        error = suspendAllRm(rmManager);
-        if (error != null) {
-            throw suspensionException(rmManager, "suspend", error);
+        try {
+            suspendAllRm(rmManager);
+        } catch (Exception e) {
+            throw SpringUtils.handleTransactionError(e, rmManager.txLabel);
+        } catch (Throwable e) {
+            throw (Error) e;
         }
 
         TransactionSynchronizationManager.unbindResource(this.resourceKey);
@@ -361,10 +316,12 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         final RmManager rmManager;
         rmManager = (RmManager) suspendedResources;
 
-        final Throwable error;
-        error = resumeAllRm(rmManager);
-        if (error != null) {
-            throw suspensionException(rmManager, "resume", error);
+        try {
+            resumeAllRm(rmManager);
+        } catch (Exception e) {
+            throw SpringUtils.handleTransactionError(e, rmManager.txLabel);
+        } catch (Throwable e) {
+            throw (Error) e;
         }
 
         if (TransactionSynchronizationManager.hasResource(this.resourceKey)) {
@@ -391,16 +348,21 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             return;
         }
 
+        Throwable error = null;
         for (RmStatus rmStatus : rmManager.rmStatusMap.values()) {
-            if (!rmStatus.closeOnTmEnd) {
-                continue;
+            if (rmStatus.closeOnTmEnd) {
+                error = closeResourceAndAddSuppressed(rmStatus.rm, error);
             }
-            try {
-                rmStatus.rm.close();
-            } catch (Throwable e) {
-                logger.warn("Close XA resource manager failed, xid[" + rmStatus.xid + "].", e);
+
+        } // loop
+
+        if (error != null) {
+            if (error instanceof Error) {
+                throw (Error) error;
             }
+            logger.debug("txLabel[{}] could not close {} .", rmManager.txLabel, SyncXaTransactionManager.class.getName(), error);
         }
+
     }
 
     @Override
@@ -417,10 +379,10 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #doRollback(DefaultTransactionStatus)
     @Nullable
-    private Throwable endAllRmIfNedd(final RmManager rmManager, final Collection<RmStatus> rmStatuses,
-                                     final int flag) {
+    private RuntimeException endAllRmIfNeed(final RmManager rmManager, final Collection<RmStatus> rmStatuses,
+                                            final int flag) {
 
-        Throwable mainError = null, error;
+        RuntimeException mainError = null, error;
         for (RmStatus rmStatus : rmStatuses) {
 
             error = endRmIfNeed(rmManager, rmStatus, flag);
@@ -451,17 +413,18 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// - SUSPENDED and any other state -> protocol error; suspend/resume are
     ///   handled by `suspendAllRm` / `resumeAllRm`.
     ///
-    /// @see #endAllRmIfNedd(RmManager, Collection, int)
+    /// @see #endAllRmIfNeed(RmManager, Collection, int)
+    /// @see #branchWorkEnd(Xid, int)
     @Nullable
-    private Throwable endRmIfNeed(final RmManager rmManager, final RmStatus rmStatus, final int flag) {
+    private RuntimeException endRmIfNeed(final RmManager rmManager, final RmStatus rmStatus, final int flag) {
         if (flag != RmSession.TM_SUCCESS
                 && flag != RmSession.TM_FAIL
                 && flag != RmSession.TM_SUSPEND) {
-            return rejectOperationWithFlag(rmManager, rmStatus, "end", flag);
+            return rejectOperation(rmManager, rmStatus, "end", flag);
         }
 
 
-        Throwable error = null;
+        RuntimeException error = null;
 
         switch (rmStatus.state) {
             case STARTED: {
@@ -476,7 +439,8 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
                     try {
                         rmStatus.rm.end(rmStatus.xid, flag, Option.EMPTY_FUNC);
                     } catch (RuntimeException e) {
-                        error = e;
+                        error = txSystemInvokeError(rmManager, rmStatus, "end", flag, e);
+                        break;
                     }
                 }
 
@@ -493,19 +457,19 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             break;
             case ENDED: {
                 if (flag == RmSession.TM_SUCCESS && rmStatus.rollbackOnly) {
-                    error = rejectOperationWithFlag(rmManager, rmStatus, "end", flag);
+                    error = rejectOperation(rmManager, rmStatus, "end", flag);
                 }
             }
             break;
             case SUSPENDED: {
                 if (flag != RmSession.TM_SUSPEND) {
-                    error = rejectOperationWithFlag(rmManager, rmStatus, "end", flag);
+                    error = rejectOperation(rmManager, rmStatus, "end", flag);
                 }
             }
             break;
             default: {
                 if (flag != RmSession.TM_FAIL) {
-                    error = rejectOperationWithFlag(rmManager, rmStatus, "end", flag);
+                    error = rejectOperation(rmManager, rmStatus, "end", flag);
                 }
             }
         } // switch
@@ -521,18 +485,29 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     ///
     /// @see #doCommit(DefaultTransactionStatus)
     @Nullable
-    private Throwable prepareAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
-        Throwable error = null;
+    private RuntimeException prepareAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
+
+        RuntimeException error = null;
+        RmStatus currentRmStatus = null;
         try {
+            final boolean globalRollbackOnly = rmManager.rollbackOnly;
             for (RmStatus rmStatus : rmStatuses) {
-                if (rmStatus.state != State.ENDED || rmStatus.rollbackOnly) {
-                    throw rejectOperation(rmManager, rmStatus, "prepare");
+                currentRmStatus = rmStatus;
+
+                if (globalRollbackOnly || rmStatus.state != State.ENDED || rmStatus.rollbackOnly) {
+                    throw rejectOperation(rmManager, rmStatus, "prepare", RmSession.TM_NO_FLAGS);
                 }
                 rmStatus.rm.prepare(rmStatus.xid, Option.EMPTY_FUNC);
                 rmStatus.state = State.PREPARED;
             } // loop
+        } catch (TransactionException e) {
+            throw e;
         } catch (RuntimeException e) {
-            error = e;
+            if (currentRmStatus == null) {
+                error = e;
+            } else {
+                error = txSystemInvokeError(rmManager, currentRmStatus, "prepare", RmSession.TM_NO_FLAGS, e);
+            }
         }
         return error;
     }
@@ -546,17 +521,26 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// `doRollback` for an already partly committed transaction.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
-    private void commitAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) throws Throwable {
-        Throwable error;
+    private void commitAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
+        final int rmCount = rmStatuses.size();
+
+        RuntimeException error = null;
+        int successCount = 0;
         for (RmStatus rmStatus : rmStatuses) {
 
             error = commitRm(rmManager, rmStatus, RmSession.TM_NO_FLAGS);
 
             if (error != null) {
-                throw error;
+                break;
             }
+            successCount++;
 
         } // loop
+
+        if (successCount == rmCount) {
+            return;
+        }
+
 
     }
 
@@ -564,23 +548,28 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// Commit a single branch with the XA one-phase optimization.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
+    /// @see #commitAllRm(RmManager, Collection)
     @Nullable
-    private Throwable commitRm(final RmManager rmManager, final RmStatus rmStatus, final int flag) {
-        Throwable error = null;
+    private RuntimeException commitRm(final RmManager rmManager, final RmStatus rmStatus, final int flag) {
+        RuntimeException error = null;
         if (flag == RmSession.TM_ONE_PHASE) {
-            if (rmStatus.state != State.ENDED || rmStatus.rollbackOnly) {
-                error = rejectOperationWithFlag(rmManager, rmStatus, "commit", flag);
+            if (rmManager.rollbackOnly || rmStatus.state != State.ENDED || rmStatus.rollbackOnly) {
+                error = rejectOperation(rmManager, rmStatus, "commit", flag);
             }
         } else if (flag != RmSession.TM_NO_FLAGS || rmStatus.state != State.PREPARED) {
-            error = rejectOperationWithFlag(rmManager, rmStatus, "commit", flag);
+            error = rejectOperation(rmManager, rmStatus, "commit", flag);
         }
 
-        if (error == null) {
+        final boolean invokeCommit;
+        invokeCommit = error == null
+                && (flag == RmSession.TM_ONE_PHASE || rmStatus.prepareState != RmSession.XA_RDONLY);
+
+        if (invokeCommit) {
             try {
                 rmStatus.rm.commit(rmStatus.xid, flag, Option.EMPTY_FUNC);
                 rmStatus.state = State.COMMITTED;
             } catch (RuntimeException e) {
-                error = e;
+                error = txSystemInvokeError(rmManager, rmStatus, "commit", flag, e);
             }
         }
         return error;
@@ -588,9 +577,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
     /// Roll back every branch according to its current state.
+    ///
+    /// @see #doRollback(DefaultTransactionStatus)
     @Nullable
-    private Throwable rollbackAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
-        Throwable mainError = null, error;
+    private Exception rollbackAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
+        Exception mainError = null, error;
         for (RmStatus rmStatus : rmStatuses) {
             error = rollbackRm(rmManager, rmStatus);
             if (error == null) {
@@ -610,9 +601,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// STARTED and SUSPENDED branches are ended with `TM_FAIL` first; ENDED and
     /// PREPARED branches are rolled back directly. A COMMITTED branch cannot be
     /// rolled back.
+    ///
+    /// @see #rollbackAllRm(RmManager, Collection)
     @Nullable
-    private Throwable rollbackRm(final RmManager rmManager, final RmStatus rmStatus) {
-        Throwable error = null;
+    private Exception rollbackRm(final RmManager rmManager, final RmStatus rmStatus) {
+        Exception error = null;
         switch (rmStatus.state) {
             case ENLISTED:
                 // The branch was never started; there is nothing to roll back.
@@ -648,6 +641,30 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return error;
     }
 
+    /// @see #suspendAllRm(RmManager)
+    @Nullable
+    private Exception suspendRm(final RmStatus rmStatus) {
+        Exception error = null;
+        try {
+            rmStatus.rm.end(rmStatus.xid, RmSession.TM_SUSPEND, Option.EMPTY_FUNC);
+        } catch (Exception e) {
+            error = e;
+        }
+        return error;
+    }
+
+    /// @see #resumeAllRm(RmManager)
+    @Nullable
+    private Exception resumeRm(final RmStatus rmStatus) {
+        Exception error = null;
+        try {
+            rmStatus.rm.start(rmStatus.xid, RmSession.TM_RESUME);
+        } catch (Exception e) {
+            error = e;
+        }
+        return error;
+    }
+
     /// Suspend every STARTED branch with `TM_SUSPEND`.
     ///
     /// `TMSUSPEND` is optional in XA. A STARTED branch requires it, so if the RM
@@ -660,116 +677,108 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     /// If a failure occurs after some branches were suspended, the already
     /// suspended branches are resumed before the error is returned, so the outer
     /// transaction remains usable.
-    @Nullable
-    private Throwable suspendAllRm(final RmManager rmManager) {
-        Throwable mainError = null;
+    ///
+    /// @see #doSuspend(Object)
+    private void suspendAllRm(final RmManager rmManager) throws Exception {
+        Exception mainError = null, error;
         for (RmStatus rmStatus : rmManager.rmStatusMap.values()) {
+
+            error = null;
+
             switch (rmStatus.state) {
                 case STARTED: {
-                    try {
-                        if (!supportsEndFlag(rmStatus.rm, RmSession.TM_SUSPEND)) {
-                            throw new TransactionSuspensionNotSupportedException(
-                                    String.format("rm[%s] doesn't support TM_SUSPEND, xid[%s].",
-                                            rmStatus.rm, rmStatus.xid));
-                        }
-                        rmStatus.rm.end(rmStatus.xid, RmSession.TM_SUSPEND, Option.EMPTY_FUNC);
+                    if (rmStatus.rm instanceof SyncResourceManagerSpec rms
+                            && (rms.endSupportFlags() & RmSession.TM_SUSPEND) != 0) {
+                        error = suspendRm(rmStatus);
+                    }
+
+                    if (error == null) {
                         rmStatus.state = State.SUSPENDED;
-                        rmStatus.endFlag = RmSession.TM_SUSPEND;
-                    } catch (Throwable e) {
-                        if (mainError == null) {
-                            mainError = e;
-                        } else {
-                            mainError.addSuppressed(e);
-                        }
                     }
                 }
                 break;
                 case ENDED:
                 case SUSPENDED:
-                case ENLISTED: {
-                    // Already ended, already suspended, or never started.
-                }
-                break;
-                case PREPARED:
-                case COMMITTED:
-                case ROLLBACK: {
-                    final IllegalTransactionStateException error;
-                    error = new IllegalTransactionStateException(
-                            String.format("xid[%s] cannot be suspended, state[%s].",
-                                    rmStatus.xid, rmStatus.state));
-                    if (mainError == null) {
-                        mainError = error;
-                    } else {
-                        mainError.addSuppressed(error);
-                    }
-                }
-                break;
+                    // no-op
+                    break;
+                default:
+                    error = rejectOperation(rmManager, rmStatus, "suspend");
+
+            } // switch
+
+            if (error == null) {
+                continue;
             }
-        }
+
+            if (mainError == null) {
+                mainError = error;
+            } else {
+                mainError.addSuppressed(error);
+            }
+
+        } // loop
 
         if (mainError != null) {
-            final Throwable resumeError;
-            resumeError = resumeAllRm(rmManager);
-            if (resumeError != null) {
-                mainError.addSuppressed(resumeError);
-            }
+            throw mainError;
         }
-        return mainError;
     }
+
 
     /// Resume every SUSPENDED branch with `TM_RESUME`.
     ///
     /// This is the counterpart of {@link #suspendAllRm(RmManager)} and is the
     /// method used by `doResume`.
-    @Nullable
-    private Throwable resumeAllRm(final RmManager rmManager) {
-        Throwable mainError = null;
+    ///
+    /// @see #doResume(Object, Object)
+    private void resumeAllRm(final RmManager rmManager) throws Exception {
+        Exception mainError = null, error;
         for (RmStatus rmStatus : rmManager.rmStatusMap.values()) {
+
+            error = null;
+
             switch (rmStatus.state) {
                 case SUSPENDED: {
-                    try {
-                        if (!supportsStartFlag(rmStatus.rm, RmSession.TM_RESUME)) {
-                            throw new TransactionSuspensionNotSupportedException(
-                                    String.format("rm[%s] doesn't support TM_RESUME, xid[%s].",
-                                            rmStatus.rm, rmStatus.xid));
-                        }
-                        rmStatus.rm.start(rmStatus.xid, RmSession.TM_RESUME);
+                    if (rmStatus.rm instanceof SyncResourceManagerSpec rms
+                            && (rms.startSupportFlags() & RmSession.TM_RESUME) != 0) {
+                        error = resumeRm(rmStatus);
+                    }
+                    if (error == null) {
                         rmStatus.state = State.STARTED;
-                        rmStatus.endFlag = RmSession.TM_NO_FLAGS;
-                    } catch (Throwable e) {
-                        if (mainError == null) {
-                            mainError = e;
-                        } else {
-                            mainError.addSuppressed(e);
-                        }
                     }
                 }
                 break;
+                case ENLISTED:
                 case STARTED:
                 case ENDED:
-                case ENLISTED: {
-                    // Already active, already ended, or never started.
-                }
-                break;
-                case PREPARED:
-                case COMMITTED:
-                case ROLLBACK: {
-                    final IllegalTransactionStateException error;
-                    error = new IllegalTransactionStateException(
-                            String.format("xid[%s] cannot be resumed, state[%s].",
-                                    rmStatus.xid, rmStatus.state));
-                    if (mainError == null) {
-                        mainError = error;
-                    } else {
-                        mainError.addSuppressed(error);
-                    }
-                }
-                break;
+                    // no-op
+                    break;
+                default:
+                    error = rejectOperation(rmManager, rmStatus, "resume");
+            } // switch
+
+            if (error == null) {
+                continue;
             }
+
+            if (mainError == null) {
+                mainError = error;
+            } else {
+                mainError.addSuppressed(error);
+            }
+
+        } // loop
+
+        if (mainError != null) {
+            throw mainError;
         }
-        return mainError;
+
     }
 
+
+    /// End the branch identified by xid with the given end flag.
+    ///
+    /// @see #branchWorkDone(Xid)
+    /// @see #branchWorkRollback(Xid)
     private void branchWorkEnd(final Xid xid, final int flag) {
         final RmManager rmManager;
         rmManager = obtainCurrentRmManager();
@@ -777,16 +786,25 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         final RmStatus rmStatus;
         rmStatus = obtainRmStatus(xid, rmManager);
 
-        try {
-            endRmIfNeed(rmManager, rmStatus, flag);
-        } catch (IllegalTransactionStateException e) {
-            throw e;
-        } catch (Throwable e) {
-            throw new TransactionSystemException(errorMessage(rmManager, "end"), e);
+        final Exception error;
+        error = endRmIfNeed(rmManager, rmStatus, flag);
+
+        if (error != null) {
+            rmManager.rollbackOnly = true;
+            if (error instanceof TransactionException e) {
+                throw e;
+            } else {
+                throw usageError(rmManager, rmStatus, flag, error);
+            }
+
         }
     }
 
 
+    /// Return the RmManager bound to the current thread.
+    ///
+    /// @see #enlist(SyncResourceManager, boolean)
+    /// @see #branchWorkEnd(Xid, int)
     private RmManager obtainCurrentRmManager() {
         final RmManager rmManager;
         rmManager = (RmManager) TransactionSynchronizationManager.getResource(this.resourceKey);
@@ -796,6 +814,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmManager;
     }
 
+    /// Return the RmStatus of xid.
+    ///
+    /// @see #branchWorkEnd(Xid, int)
     private RmStatus obtainRmStatus(final Xid xid, final RmManager rmManager) {
         final RmStatus rmStatus;
         rmStatus = rmManager.rmStatusMap.get(xid);
@@ -806,6 +827,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmStatus;
     }
 
+    /// Extract the RmManager from the given transaction status.
+    ///
+    /// @see #doCommit(DefaultTransactionStatus)
+    /// @see #doRollback(DefaultTransactionStatus)
+    /// @see #doSetRollbackOnly(DefaultTransactionStatus)
     private static RmManager obtainRmManagerFromTxStatus(final DefaultTransactionStatus status) {
         final TmTransactionObject txObject;
         txObject = (TmTransactionObject) status.getTransaction();
@@ -818,32 +844,23 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmManager;
     }
 
-    private static boolean supportsEndFlag(final SyncResourceManager rm, final int flag) {
-        return rm instanceof SyncResourceManagerSpec spec
-                && (spec.endSupportFlags() & flag) != 0;
-    }
 
-    private static boolean supportsStartFlag(final SyncResourceManager rm, final int flag) {
-        return rm instanceof SyncResourceManagerSpec spec
-                && (spec.startSupportFlags() & flag) != 0;
-    }
-
-    private static boolean supportsCommitFlag(final SyncResourceManager rm, final int flag) {
-        return rm instanceof SyncResourceManagerSpec spec
-                && (spec.commitSupportFlags() & flag) != 0;
-    }
-
-    private static String errorMessage(final RmManager rmManager, final String operation) {
-        return String.format("xa transaction[%s] %s all rm failed.", rmManager.txLabel, operation);
-    }
-
-    private static IllegalTransactionStateException rejectOperationWithFlag(final RmManager rmManager,
-                                                                            final RmStatus rmStatus, String methodName, final int flag) {
-        String m = String.format("txLabel[%s] xid[%s] rm[%s] state[%s] rollbackOnly[%s] reject %s(%s).",
-                rmManager.txLabel, rmStatus.xid, rmStatus.rm, rmStatus.state, rmStatus.rollbackOnly, methodName, flag);
+    /// Build the exception thrown when an operation is rejected for the branch state.
+    ///
+    /// @see #endRmIfNeed(RmManager, RmStatus, int)
+    /// @see #commitRm(RmManager, RmStatus, int)
+    private static IllegalTransactionStateException rejectOperation(final RmManager rmManager,
+                                                                    final RmStatus rmStatus, String methodName, final int flag) {
+        String m = String.format("txLabel[%s] xid[%s] rm[%s] state[%s] branch rollbackOnly[%s] global rollbackOnly[%s] reject %s(%s).",
+                rmManager.txLabel, rmStatus.xid, rmStatus.rm, rmStatus.state,
+                rmStatus.rollbackOnly, rmManager.rollbackOnly, methodName, flag);
         return new IllegalTransactionStateException(m);
     }
 
+    /// Build the exception thrown when an operation without a flag is rejected for the branch state.
+    ///
+    /// @see #prepareAllRm(RmManager, Collection)
+    /// @see #rollbackRm(RmManager, RmStatus)
     private static IllegalTransactionStateException rejectOperation(final RmManager rmManager,
                                                                     final RmStatus rmStatus, String methodName) {
         String m = String.format("txLabel[%s] xid[%s] rm[%s] state[%s] rollbackOnly[%s] reject %s().",
@@ -851,6 +868,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return new IllegalTransactionStateException(m);
     }
 
+    /// Build the exception thrown when no transaction is bound to the current thread.
+    ///
+    /// @see #obtainCurrentRmManager()
     private static IllegalTransactionStateException notInTransaction(final @Nullable RmManager rmManager) {
         final String label;
         if (rmManager == null) {
@@ -858,20 +878,24 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         } else {
             label = rmManager.txLabel == null ? "" : rmManager.txLabel;
         }
-        return new IllegalTransactionStateException(
-                String.format("current context[%s] is not an existing xa transaction.", label));
+        String m = String.format("current context[%s] is not an existing xa transaction.", label);
+        return new IllegalTransactionStateException(m);
     }
 
-    private static RuntimeException suspensionException(final RmManager rmManager, final String operation,
-                                                        final Throwable error) {
-        if (error instanceof TransactionException e) {
-            return e;
-        }
-        if (error instanceof SessionException e) {
-            return SpringUtils.wrapSessionError(e);
-        }
-        return new TransactionSystemException(
-                String.format("xa transaction[%s] %s failed.", rmManager.txLabel, operation), error);
+    private static TransactionException txSystemInvokeError(final RmManager rmManager,
+                                                            final RmStatus rmStatus, String methodName, final int flag,
+                                                            Exception cause) {
+        String m = String.format("txLabel[%s] xid[%s] rm[%s] state[%s] rollbackOnly[%s] invoke %s(%s).",
+                rmManager.txLabel, rmStatus.xid, rmStatus.rm, rmStatus.state, rmStatus.rollbackOnly, methodName, flag);
+        return new TransactionSystemException(m, cause);
+    }
+
+    private static TransactionUsageException usageError(final RmManager rmManager,
+                                                        final RmStatus rmStatus, final int flag,
+                                                        Exception cause) {
+        String m = String.format("txLabel[%s] xid[%s] rm[%s] state[%s] rollbackOnly[%s] flag[%s] \nerror:%s",
+                rmManager.txLabel, rmStatus.xid, rmStatus.rm, rmStatus.state, rmStatus.rollbackOnly, flag, cause.getMessage());
+        return new TransactionUsageException(m, cause);
     }
 
 
