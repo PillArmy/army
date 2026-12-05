@@ -220,8 +220,8 @@ abstract class ArmySessionFactory implements PackageSessionFactory {
     }
 
     @Override
-    public final boolean isProxy() {
-        // always not proxy
+    public final boolean isWrapper() {
+        // always not wrapper
         return false;
     }
 

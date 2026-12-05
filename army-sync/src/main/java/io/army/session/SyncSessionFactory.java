@@ -27,7 +27,7 @@ import java.io.Closeable;
 /// The instance of this interface is created by {@link SyncFactoryBuilder}
 /// This interface's underlying api is {@link ExecutorFactory}.
 /// @since 0.6.0
-public sealed interface SyncSessionFactory extends PackageSessionFactory, Closeable permits ArmySyncSessionFactory,ProxySyncSessionFactory {
+public sealed interface SyncSessionFactory extends PackageSessionFactory, Closeable permits ArmySyncSessionFactory, SyncSessionFactoryWrapper {
 
 
     SyncLocalSession localSession();
@@ -42,15 +42,16 @@ public sealed interface SyncSessionFactory extends PackageSessionFactory, Closea
 
     RmSessionBuilder rmBuilder();
 
-    /// Create a JDK dynamic proxy of this factory.
+    /// Create a lightweight identity wrapper of this factory.
     ///
-    /// The returned instance implements `ProxySyncSessionFactory` and delegates
-    /// all operations to this factory.
+    /// The returned instance implements `SyncSessionFactory`, delegates all operations to
+    /// this factory and uses identity semantics for `hashCode` / `equals`. It can be used
+    /// as an independent resource binding key in `TransactionSynchronizationManager`.
     ///
-    /// @return a new proxy factory
+    /// @return a new wrapper factory
     /// @since 0.6.8
     @Override
-    SyncSessionFactory newProxy();
+    SyncSessionFactory newWrapper();
 
     @Override
     SyncSessionFactory unwrap();

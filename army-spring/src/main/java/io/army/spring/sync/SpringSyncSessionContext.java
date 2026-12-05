@@ -40,7 +40,7 @@ final class SpringSyncSessionContext implements SyncSessionContext {
 
     @Override
     public SyncSessionFactory sessionFactory() {
-        return this.factory;
+        return this.factory.unwrap();
     }
 
 

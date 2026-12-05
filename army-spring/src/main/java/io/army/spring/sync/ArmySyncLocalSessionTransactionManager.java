@@ -23,8 +23,10 @@ import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.InitializingBean;
-import org.springframework.transaction.*;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.SavepointManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.SmartTransactionObject;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -118,13 +120,13 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
 
     public static ArmySyncLocalSessionTransactionManager create(SyncSessionFactory sessionFactory) {
         Assert.notNull(sessionFactory, "sessionFactory required");
-        Assert.isTrue(!sessionFactory.isProxy(), "sessionFactory must not be a proxy");
+        Assert.isTrue(!sessionFactory.isWrapper(), "sessionFactory must not be a wrapper");
         return new ArmySyncLocalSessionTransactionManager(sessionFactory);
     }
 
     private final Supplier<SyncSessionFactory.LocalSessionBuilder> sessionBuilderSupplier;
 
-    private final SyncSessionFactory sessionFactoryProxy;
+    private final SyncSessionFactory sessionFactoryWrapper;
 
     private final SyncSessionContext sessionContext;
 
@@ -140,8 +142,8 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
     /// private constructor
     private ArmySyncLocalSessionTransactionManager(SyncSessionFactory sessionFactory) {
         this.sessionBuilderSupplier = sessionFactory::localBuilder;
-        this.sessionFactoryProxy = sessionFactory.newProxy();
-        this.sessionContext = SpringSyncSessionContext.create(this.sessionFactoryProxy);
+        this.sessionFactoryWrapper = sessionFactory.newWrapper();
+        this.sessionContext = SpringSyncSessionContext.create(this.sessionFactoryWrapper);
     }
 
 
@@ -160,7 +162,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
 
 
     public SyncSessionFactory getSessionFactory() {
-        return this.sessionFactoryProxy.unwrap();
+        return this.sessionFactoryWrapper.unwrap();
     }
 
     public SyncSessionContext getSessionContext() {
@@ -210,7 +212,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
     protected Object doGetTransaction(final TransactionDefinition definition) throws TransactionException {
         final LocalTransactionObject txObject = new LocalTransactionObject();
         final SyncLocalSession session;
-        session = (SyncLocalSession) TransactionSynchronizationManager.getResource(this.sessionFactoryProxy);
+        session = (SyncLocalSession) TransactionSynchronizationManager.getResource(this.sessionFactoryWrapper);
         if (session != null) {
             txObject.setSession(session);
         }
@@ -375,7 +377,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
         if (txObject.session == null) {
             throw SpringUtils.transactionNoSession();
         }
-        TransactionSynchronizationManager.unbindResource(this.sessionFactoryProxy);
+        TransactionSynchronizationManager.unbindResource(this.sessionFactoryWrapper);
         return txObject.suspend();
     }
 
@@ -384,7 +386,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
     protected void doResume(final @Nullable Object transaction, final Object suspendedResources)
             throws TransactionException {
 
-        final SyncSessionFactory sessionFactory = this.sessionFactoryProxy;
+        final SyncSessionFactory sessionFactory = this.sessionFactoryWrapper;
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
             // From non-transactional code running in active transaction synchronization
             // -> can be safely removed, will be closed on transaction completion.
@@ -404,7 +406,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
     protected void doCleanupAfterCompletion(final Object transaction) {
         final LocalTransactionObject txObject = (LocalTransactionObject) transaction;
 
-        final SyncSessionFactory sessionFactory = this.sessionFactoryProxy;
+        final SyncSessionFactory sessionFactory = this.sessionFactoryWrapper;
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
             TransactionSynchronizationManager.unbindResource(sessionFactory);
         }
@@ -438,7 +440,7 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
 
     private void bindSession(final LocalTransactionObject txObject, final SyncLocalSession session) {
         try {
-            TransactionSynchronizationManager.bindResource(this.sessionFactoryProxy, session);
+            TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
         } catch (RuntimeException | Error ex) {
             closeResource(session, ex);
             throw ex;

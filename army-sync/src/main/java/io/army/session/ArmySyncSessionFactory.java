@@ -133,8 +133,8 @@ final class ArmySyncSessionFactory extends ArmySessionFactory implements SyncSes
     }
 
     @Override
-    public SyncSessionFactory newProxy() {
-        return ProxySyncSessionFactory.create(this);
+    public SyncSessionFactory newWrapper() {
+        return SyncSessionFactoryWrapper.create(this);
     }
 
     @Override

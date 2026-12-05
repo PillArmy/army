@@ -49,7 +49,7 @@ import java.util.function.Supplier;
 ///   transaction with `start(generateFirstOSI(-1), TM_NO_FLAGS)`, and `doCommit` /
 ///   `doRollback` end and commit/roll back the branch themselves.
 ///
-/// ## Why the proxy factory key
+/// ## Why the wrapper factory key
 ///
 /// `TransactionSynchronizationManager` binds by factory identity. A local
 /// transaction manager binds a `SyncLocalSession` under the original factory; this
@@ -91,7 +91,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
     /// Create an RM transaction manager for one session factory.
     ///
-    /// The factory must not be a proxy; this manager creates its own proxy for
+    /// The factory must not be a wrapper; this manager creates its own wrapper for
     /// thread binding.
     ///
     /// @see ArmySyncTmTransactionManager#create()
@@ -100,7 +100,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             final SyncSessionFactory sessionFactory) {
         Assert.notNull(transactionManager, "transactionManager required");
         Assert.notNull(sessionFactory, "sessionFactory required");
-        Assert.isTrue(!sessionFactory.isProxy(), "sessionFactory must not be a proxy");
+        Assert.isTrue(!sessionFactory.isWrapper(), "sessionFactory must not be a wrapper");
         return new ArmySyncRmTransactionManager(transactionManager, sessionFactory);
     }
 
@@ -108,10 +108,10 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
     private final Supplier<SyncSessionFactory.RmSessionBuilder> rmSessionBuilderSupplier;
 
-    /// Proxy factory identity under which the current `SyncRmSession` is bound.
+    /// Wrapper factory identity under which the current `SyncRmSession` is bound.
     ///
     /// @see #bindSession(RmTransactionObject, SyncRmSession)
-    private final SyncSessionFactory sessionFactoryProxy;
+    private final SyncSessionFactory sessionFactoryWrapper;
 
     private final SyncSessionContext sessionContext;
 
@@ -123,7 +123,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
     private boolean useDatabaseSessionName;
 
-    /// Create the manager and its thread-binding proxy. Use {@link #create} instead.
+    /// Create the manager and its thread-binding wrapper. Use {@link #create} instead.
     ///
     /// @see #create(SyncXaTransactionManager, SyncSessionFactory)
     private ArmySyncRmTransactionManager(
@@ -131,17 +131,17 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             final SyncSessionFactory sessionFactory) {
         this.transactionManager = transactionManager;
         this.rmSessionBuilderSupplier = sessionFactory::rmBuilder;
-        this.sessionFactoryProxy = sessionFactory.newProxy();
+        this.sessionFactoryWrapper = sessionFactory.newWrapper();
 
-        this.sessionContext = SpringSyncSessionContext.create(this.sessionFactoryProxy);
+        this.sessionContext = SpringSyncSessionContext.create(this.sessionFactoryWrapper);
     }
 
 
-    /// Return the original session factory, not the thread-binding proxy.
+    /// Return the original session factory, not the thread-binding wrapper.
     ///
     /// @see #create(SyncXaTransactionManager, SyncSessionFactory)
     public SyncSessionFactory getSessionFactory() {
-        return this.sessionFactoryProxy.unwrap();
+        return this.sessionFactoryWrapper.unwrap();
     }
 
     /// Return the Spring-backed session context of this manager.
@@ -233,7 +233,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject = new RmTransactionObject();
         final SyncRmSession session;
 
-        session = (SyncRmSession) TransactionSynchronizationManager.getResource(this.sessionFactoryProxy);
+        session = (SyncRmSession) TransactionSynchronizationManager.getResource(this.sessionFactoryWrapper);
         if (session != null) {
             txObject.setSession(session);
         }
@@ -459,13 +459,13 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         if (txObject.session == null) {
             throw SpringUtils.transactionNoSession();
         }
-        TransactionSynchronizationManager.unbindResource(this.sessionFactoryProxy);
+        TransactionSynchronizationManager.unbindResource(this.sessionFactoryWrapper);
         return txObject.suspend();
     }
 
     @Override
     protected void doResume(@Nullable Object transaction, Object suspendedResources) throws TransactionException {
-        final SyncSessionFactory sessionFactory = this.sessionFactoryProxy;
+        final SyncSessionFactory sessionFactory = this.sessionFactoryWrapper;
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
             // From non-transactional code running in active transaction synchronization
             // -> can be safely removed, will be closed on transaction completion.
@@ -484,7 +484,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     @Override
     protected void doCleanupAfterCompletion(Object transaction) {
 
-        final SyncSessionFactory sessionFactory = this.sessionFactoryProxy;
+        final SyncSessionFactory sessionFactory = this.sessionFactoryWrapper;
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
             TransactionSynchronizationManager.unbindResource(sessionFactory);
         }
@@ -532,7 +532,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Bind the session under the proxy factory key and attach it to the
+    /// Bind the session under the wrapper factory key and attach it to the
     /// transaction object.
     ///
     /// A binding failure closes the session before the exception is rethrown.
@@ -542,12 +542,12 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     /// @see #doResume(Object, Object)
     private void bindSession(final RmTransactionObject txObject, final SyncRmSession session) {
         try {
-            // Must use the proxy, not the original factory: the RM/XA manager binds a
-            // SyncRmSession under this proxy key, while a local transaction manager
-            // binds a SyncLocalSession under the original factory key. A distinct proxy
+            // Must use the wrapper, not the original factory: the RM/XA manager binds a
+            // SyncRmSession under this wrapper key, while a local transaction manager
+            // binds a SyncLocalSession under the original factory key. A distinct wrapper
             // identity prevents the two bindings from conflicting in
             // TransactionSynchronizationManager.
-            TransactionSynchronizationManager.bindResource(this.sessionFactoryProxy, session);
+            TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
         } catch (RuntimeException | Error ex) {
             closeResource(session, ex);
             throw ex;
