@@ -18,13 +18,15 @@ package io.army.spring.sync;
 
 import io.army.option.Option;
 import io.army.session.*;
+import io.army.spring.SpringUtils;
 import io.army.transaction.Isolation;
-import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import io.army.transaction.Xid;
 import org.jspecify.annotations.Nullable;
-import org.springframework.transaction.*;
-import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.SavepointManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.TransactionUsageException;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.SmartTransactionObject;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -257,7 +259,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             throws TransactionException {
         final RmTransactionObject txObject = (RmTransactionObject) transaction;
         if (txObject.session != null) {
-            throw new IllegalTransactionStateException("session non-null.");
+            throw SpringUtils.transactionNotSuspend(definition.getName());
         }
 
         final SyncRmSession session;
@@ -271,8 +273,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             session = createSession(definition.getName(), definition.isReadOnly(),
                     timeoutMillis(definition.getTimeout()), option);
 
-        } catch (SessionException e) {
-            throw SpringUtils.wrapSessionError(e);
+        } catch (RuntimeException e) {
+            throw SpringUtils.txSystemInvokeError("create session", e, definition.getName());
         }
         bindSession(txObject, session);
     }
@@ -284,7 +286,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject = (RmTransactionObject) transaction;
 
         if (txObject.session != null) {
-            throw new IllegalTransactionStateException("army support only nested transaction with save points");
+            throw SpringUtils.transactionNotSuspend(definition.getName());
         }
 
         // 1. get transaction options
@@ -326,8 +328,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             }
 
             session = createSession(txLabel, readOnly, timeoutMillis, txOptionBuilder.build());
-        } catch (SessionException e) {
-            throw SpringUtils.wrapSessionError(e);
+        } catch (RuntimeException e) {
+            throw SpringUtils.txSystemInvokeError("create session", e, definition.getName());
         }
 
         try {
@@ -346,16 +348,18 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
                 session.start(Xid.generateFirstOSI(-1), RmSession.TM_NO_FLAGS);
             }
 
-        } catch (SessionException e) {
+
+        } catch (RuntimeException e) {
             closeResource(session, e);
-            throw SpringUtils.wrapSessionError(e);
-        } catch (RuntimeException | Error e) {
+            throw SpringUtils.startTransactionError(e, txLabel);
+        } catch (Error e) {
             closeResource(session, e);
             throw e;
         }
 
         // bind current session
         bindSession(txObject, session);
+
 
     }
 
@@ -364,10 +368,11 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject;
         txObject = (RmTransactionObject) status.getTransaction();
         final SyncRmSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
         } else if (!session.inTransaction()) {
-            throw SpringUtils.unexpectedTransactionEnd(session);
+            throw SpringUtils.unexpectedTransactionEnd("commit", session, status.getTransactionName());
         }
 
         final Xid xid = getXid(session);
@@ -379,17 +384,15 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         try {
             session.end(xid, RmSession.TM_SUCCESS, Option.EMPTY_FUNC);
+            txObject.onePhaseEndBeforeCommit = true;
         } catch (RuntimeException e) {
-            throw SpringUtils.handleTransactionError(e, status.getTransactionName());
+            throw SpringUtils.txSystemInvokeError("end", e, status.getTransactionName());
         }
 
         try {
             session.commit(xid, RmSession.TM_ONE_PHASE, Option.EMPTY_FUNC);
-        } catch (Throwable e) {
-            final String m;
-            m = String.format("one-phase commit failed, xa transaction[%s] is in-doubt.",
-                    status.getTransactionName());
-            throw new UnexpectedRollbackException(m, e);
+        } catch (RuntimeException e) {
+            throw SpringUtils.txSystemInvokeError("commit", e, status.getTransactionName());
         }
     }
 
@@ -399,10 +402,11 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject;
         txObject = (RmTransactionObject) status.getTransaction();
         final SyncRmSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
         } else if (!session.inTransaction()) {
-            throw SpringUtils.unexpectedTransactionEnd(session);
+            throw SpringUtils.unexpectedTransactionEnd("rollback", session, status.getTransactionName());
         }
 
         final Xid xid = getXid(session);
@@ -412,30 +416,31 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             return;
         }
 
-        Throwable error = null;
-        try {
-            session.end(xid, RmSession.TM_FAIL, Option.EMPTY_FUNC);
-        } catch (Throwable e) {
-            error = e;
+        RuntimeException error = null;
+
+        if (!txObject.onePhaseEndBeforeCommit) {
+            try {
+                session.end(xid, RmSession.TM_FAIL, Option.EMPTY_FUNC);
+            } catch (RuntimeException e) {
+                error = SpringUtils.txSystemInvokeError("end", e, status.getTransactionName());
+            }
         }
+
 
         try {
             session.rollback(xid, Option.EMPTY_FUNC);
-        } catch (Throwable e) {
+        } catch (RuntimeException e) {
+            final RuntimeException rollbackError;
+            rollbackError = SpringUtils.txSystemInvokeError("rollback", e, status.getTransactionName());
             if (error == null) {
-                error = e;
+                error = rollbackError;
             } else {
-                error.addSuppressed(e);
+                error.addSuppressed(rollbackError);
             }
         }
 
         if (error != null) {
-            if (error instanceof SessionException e) {
-                throw SpringUtils.wrapSessionError(e);
-            } else {
-                String m = String.format("transaction rollback failed,%s", session);
-                throw new TransactionSystemException(m, error);
-            }
+            throw error;
         }
 
     }
@@ -445,8 +450,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         final RmTransactionObject txObject;
         txObject = (RmTransactionObject) status.getTransaction();
         final SyncRmSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
         }
 
         session.markRollbackOnly();
@@ -456,8 +462,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     protected Object doSuspend(Object transaction) throws TransactionException {
         final RmTransactionObject txObject;
         txObject = (RmTransactionObject) transaction;
+
         if (txObject.session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(null);
         }
         TransactionSynchronizationManager.unbindResource(this.sessionFactoryWrapper);
         return txObject.suspend();
@@ -473,12 +480,13 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         }
 
         final SyncRmSession session = (SyncRmSession) suspendedResources;
+        TransactionSynchronizationManager.bindResource(sessionFactory, session);
+
         if (transaction != null) {
             final RmTransactionObject txObject = (RmTransactionObject) transaction;
             txObject.setSession(session);
         }
 
-        TransactionSynchronizationManager.bindResource(sessionFactory, session);
     }
 
     @Override
@@ -548,9 +556,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             // identity prevents the two bindings from conflicting in
             // TransactionSynchronizationManager.
             TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
-        } catch (RuntimeException | Error ex) {
-            closeResource(session, ex);
-            throw ex;
+        } catch (RuntimeException | Error e) {
+            closeResource(session, e);
+            throw e;
         }
         txObject.setSession(session);
     }
@@ -561,12 +569,10 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #doRollback(DefaultTransactionStatus)
     private static Xid getXid(final SyncRmSession session) {
-        final TransactionInfo info;
-        info = session.transactionInfo();
-        if (info == null) {
-            throw SpringUtils.unexpectedTransactionEnd(session);
+        if (session.inTransaction()) {
+            return session.transactionInfo().nonNullOf(Option.XID);
         }
-        return info.nonNullOf(Option.XID);
+        throw SpringUtils.unexpectedTransactionEnd("transactionInfo", session, session.name());
     }
 
 
@@ -578,6 +584,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         private SyncRmSession session;
 
         private boolean enlisted;
+
+        private boolean onePhaseEndBeforeCommit;
 
         /// Create an empty transaction object.
         ///
@@ -620,7 +628,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         public Object createSavepoint() throws TransactionException {
             final SyncRmSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 return session.setSavePoint(Option.EMPTY_FUNC);
@@ -636,7 +644,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         public void rollbackToSavepoint(Object savepoint) throws TransactionException {
             final SyncRmSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 session.rollbackToSavePoint(savepoint, Option.EMPTY_FUNC);
@@ -652,7 +660,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         public void releaseSavepoint(Object savepoint) throws TransactionException {
             final SyncRmSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 session.releaseSavePoint(savepoint, Option.EMPTY_FUNC);

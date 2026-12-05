@@ -18,6 +18,7 @@ package io.army.spring.sync;
 
 import io.army.lang.Nullable;
 import io.army.session.*;
+import io.army.spring.SpringUtils;
 import io.army.transaction.TransactionOption;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 

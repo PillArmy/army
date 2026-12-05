@@ -18,13 +18,14 @@ package io.army.spring.sync;
 
 import io.army.option.Option;
 import io.army.session.*;
+import io.army.spring.SpringUtils;
 import io.army.transaction.HandleMode;
-import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import org.jspecify.annotations.Nullable;
-import org.springframework.beans.factory.InitializingBean;
-import org.springframework.transaction.*;
-import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.SavepointManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.TransactionUsageException;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.SmartTransactionObject;
@@ -37,7 +38,7 @@ import java.util.function.Supplier;
 ///
 /// @since 0.6.0
 public final class ArmySyncLocalTransactionManager extends AbstractPlatformTransactionManager
-        implements ArmySyncTransactionManager, InitializingBean {
+        implements ArmySyncTransactionManager {
 
     public static ArmySyncLocalTransactionManager create(SyncSessionFactory sessionFactory) {
         Assert.notNull(sessionFactory, "sessionFactory required");
@@ -65,13 +66,6 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         this.sessionBuilderSupplier = sessionFactory::localBuilder;
         this.sessionFactoryWrapper = sessionFactory.newWrapper();
         this.sessionContext = SpringSyncSessionContext.create(this.sessionFactoryWrapper);
-    }
-
-
-    @Override
-    public void afterPropertiesSet() {
-        // register transaction manager for read-write splitting
-        //TransactionDefinitionHolder.registerTransactionManager(this.beanName, this.useSavepointForNestedTransaction());
     }
 
 
@@ -153,7 +147,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         final LocalTransactionObject txObject = (LocalTransactionObject) transaction;
 
         if (txObject.session != null) {
-            throw new IllegalTransactionStateException("army support only nested transaction with save points");
+            throw SpringUtils.transactionNotSuspend(definition.getName());
         }
 
         // 1. get transaction options
@@ -176,8 +170,8 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
                     .dataSourceOption(Option.TIMEOUT_MILLIS,
                             (timeoutMillis > 0 && this.useDataSourceTimeout) ? timeoutMillis : null)
                     .build();
-        } catch (SessionException e) {
-            throw SpringUtils.wrapSessionError(e);
+        } catch (RuntimeException e) {
+            throw SpringUtils.txSystemInvokeError("create session", e, definition.getName());
         }
 
         try {
@@ -207,18 +201,20 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
             }
 
             // 4. start transaction
-            final TransactionInfo info;
-            info = session.startTransaction(txOptionBuilder.build(), HandleMode.ERROR_IF_EXISTS);
 
-            assert info.inTransaction();
+            session.startTransaction(txOptionBuilder.build(), HandleMode.ERROR_IF_EXISTS);
 
-            // 5. bind current session
-            bindSession(txObject, session);
-
-        } catch (SessionException e) {
-            closeSession(session, e);
-            throw SpringUtils.wrapSessionError(e);
+        } catch (RuntimeException e) {
+            SpringUtils.closeResource(session, e);
+            throw SpringUtils.startTransactionError(e, txLabel);
+        } catch (Error e) {
+            SpringUtils.closeResource(session, e);
+            throw e;
         }
+
+        // 5. bind current session
+        bindSession(txObject, session);
+
     }
 
     @Override
@@ -226,17 +222,18 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         final LocalTransactionObject txObject;
         txObject = (LocalTransactionObject) status.getTransaction();
         final SyncLocalSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
-        } else if (session.hasTransactionInfo()) {
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
+        } else if (session.inTransaction()) {
             try {
                 session.commit(Option.EMPTY_FUNC);
-            } catch (SessionException e) {
-                throw SpringUtils.wrapSessionError(e);
+            } catch (RuntimeException e) {
+                throw SpringUtils.txSystemInvokeError("commit", e, status.getTransactionName());
             }
         } else {
             // application developer end transaction by SyncLocalSession api
-            throw SpringUtils.unexpectedTransactionEnd(session);
+            throw SpringUtils.unexpectedTransactionEnd("commit", session, status.getTransactionName());
         }
 
 
@@ -247,17 +244,18 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         final LocalTransactionObject txObject;
         txObject = (LocalTransactionObject) status.getTransaction();
         final SyncLocalSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
-        } else if (session.hasTransactionInfo()) {
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
+        } else if (session.inTransaction()) {
             try {
                 session.rollback(Option.EMPTY_FUNC);
-            } catch (SessionException e) {
-                throw SpringUtils.wrapSessionError(e);
+            } catch (RuntimeException e) {
+                throw SpringUtils.txSystemInvokeError("rollback", e, status.getTransactionName());
             }
         } else {
             // application developer end transaction by SyncLocalSession api
-            throw SpringUtils.unexpectedTransactionEnd(session);
+            throw SpringUtils.unexpectedTransactionEnd("rollback", session, status.getTransactionName());
         }
 
     }
@@ -267,11 +265,13 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         final LocalTransactionObject txObject;
         txObject = (LocalTransactionObject) status.getTransaction();
         final SyncLocalSession session = txObject.session;
+
         if (session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(status.getTransactionName());
         }
 
         session.markRollbackOnly();
+
     }
 
 
@@ -279,7 +279,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     protected Object doSuspend(final Object transaction) throws TransactionException {
         final LocalTransactionObject txObject = (LocalTransactionObject) transaction;
         if (txObject.session == null) {
-            throw SpringUtils.transactionNoSession();
+            throw SpringUtils.transactionNoSession(null);
         }
         TransactionSynchronizationManager.unbindResource(this.sessionFactoryWrapper);
         return txObject.suspend();
@@ -290,12 +290,6 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     protected void doResume(final @Nullable Object transaction, final Object suspendedResources)
             throws TransactionException {
 
-        final LocalTransactionObject txObject = (LocalTransactionObject) transaction;
-        if (txObject == null) {
-            // no bug never here
-            throw new IllegalTransactionStateException("no transaction object");
-        }
-
         final SyncSessionFactory sessionFactory = this.sessionFactoryWrapper;
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
             // From non-transactional code running in active transaction synchronization
@@ -304,9 +298,14 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         }
 
         final SyncLocalSession session = (SyncLocalSession) suspendedResources;
-        txObject.setSession(session);
 
         TransactionSynchronizationManager.bindResource(sessionFactory, session);
+
+        final LocalTransactionObject txObject = (LocalTransactionObject) transaction;
+        if (txObject != null) {
+            txObject.setSession(session);
+        }
+
     }
 
     @Override
@@ -319,34 +318,23 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         }
 
         final SyncLocalSession session = txObject.session;
-        if (session == null) {
-            return;
-        }
-        try {
+        if (session != null) {
             txObject.session = null;
             session.close();
-        } catch (SessionException e) {
-            throw SpringUtils.wrapSessionError(e);
         }
+
     }
 
 
     /*-------------------below private methods -------------------*/
 
-    private static void closeSession(final SyncLocalSession session, final Throwable cause) {
-        try {
-            session.close();
-        } catch (RuntimeException closeEx) {
-            cause.addSuppressed(closeEx);
-        }
-    }
 
     private void bindSession(final LocalTransactionObject txObject, final SyncLocalSession session) {
         try {
             TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
-        } catch (RuntimeException | Error ex) {
-            closeSession(session, ex);
-            throw ex;
+        } catch (RuntimeException | Error e) {
+            SpringUtils.closeResource(session, e);
+            throw e;
         }
         txObject.setSession(session);
     }
@@ -399,7 +387,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         public Object createSavepoint() throws TransactionException {
             final SyncLocalSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 return session.setSavePoint(Option.EMPTY_FUNC);
@@ -412,7 +400,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         public void rollbackToSavepoint(Object savepoint) throws TransactionException {
             final SyncLocalSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 session.rollbackToSavePoint(savepoint, Option.EMPTY_FUNC);
@@ -425,7 +413,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
         public void releaseSavepoint(Object savepoint) throws TransactionException {
             final SyncLocalSession session = this.session;
             if (session == null) {
-                throw SpringUtils.transactionNoSession();
+                throw SpringUtils.transactionNoSession(null);
             }
             try {
                 session.releaseSavePoint(savepoint, Option.EMPTY_FUNC);
