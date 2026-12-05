@@ -18,23 +18,21 @@ package io.army.spring.sync;
 
 import io.army.executor.RmException;
 import io.army.option.Option;
-import io.army.session.*;
+import io.army.session.RmSession;
+import io.army.session.RmSpec;
+import io.army.session.SyncResourceManager;
 import io.army.transaction.Xid;
-import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.springframework.transaction.*;
-import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.SmartTransactionObject;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.transaction.xa.XAException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
 
 /// # ArmySyncTmTransactionManager
 ///
@@ -226,10 +224,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         error = endAllRmIfNeed(rmManager, rmStatuses, RmSession.TM_SUCCESS);
 
         if (error == null) {
-            if (rmCount == 1) {
-                error = commitRm(rmManager, rmStatuses.iterator().next(), RmSession.TM_ONE_PHASE);
-            } else {
+            if (rmCount > 1) {
                 error = prepareAllRm(rmManager, rmStatuses);
+            } else if ((error = commitRm(rmManager, rmStatuses.iterator().next(), RmSession.TM_ONE_PHASE)) != null) {
+                // one phase commit failed, don't rollback
+                throw error;
             }
         }
 
@@ -254,6 +253,10 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
 
         final Collection<RmStatus> rmStatuses;
         rmStatuses = rmManager.rmStatusMap.values();
+
+        if (rmStatuses.isEmpty()) {
+            return;
+        }
 
         final RuntimeException endError, rollbackError, mainError;
         endError = endAllRmIfNeed(rmManager, rmStatuses, RmSession.TM_FAIL);
@@ -480,13 +483,12 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
                 currentRmStatus = rmStatus;
 
                 if (globalRollbackOnly || rmStatus.state != State.ENDED || rmStatus.rollbackOnly) {
-                    throw rejectOperation(rmManager, rmStatus, "prepare", RmSession.TM_NO_FLAGS);
+                    error = rejectOperation(rmManager, rmStatus, "prepare", RmSession.TM_NO_FLAGS);
+                    break;
                 }
                 rmStatus.prepareState = rmStatus.rm.prepare(rmStatus.xid, Option.EMPTY_FUNC);
                 rmStatus.state = State.PREPARED;
             } // loop
-        } catch (TransactionException e) {
-            throw e;
         } catch (RuntimeException e) {
             if (currentRmStatus == null) {
                 error = e;
@@ -749,7 +751,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
                     // no-op
                     break;
                 default:
-                    error = rejectOperation(rmManager, rmStatus, "suspend",RmSpec.TM_NO_FLAGS);
+                    error = rejectOperation(rmManager, rmStatus, "suspend", RmSpec.TM_NO_FLAGS);
 
             } // switch
 
@@ -800,7 +802,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
                     // no-op
                     break;
                 default:
-                    error = rejectOperation(rmManager, rmStatus, "resume",RmSpec.TM_NO_FLAGS);
+                    error = rejectOperation(rmManager, rmStatus, "resume", RmSpec.TM_NO_FLAGS);
             } // switch
 
             if (error == null) {
