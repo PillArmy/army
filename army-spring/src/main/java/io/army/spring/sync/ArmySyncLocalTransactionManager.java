@@ -205,8 +205,9 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
             session.startTransaction(txOptionBuilder.build(), HandleMode.ERROR_IF_EXISTS);
 
         } catch (RuntimeException e) {
-            SpringUtils.closeResource(session, e);
-            throw SpringUtils.startTransactionError(e, txLabel);
+            final RuntimeException error = SpringUtils.startTransactionError(e, txLabel);
+            SpringUtils.closeResource(session, error);
+            throw error;
         } catch (Error e) {
             SpringUtils.closeResource(session, e);
             throw e;
@@ -332,7 +333,7 @@ public final class ArmySyncLocalTransactionManager extends AbstractPlatformTrans
     private void bindSession(final LocalTransactionObject txObject, final SyncLocalSession session) {
         try {
             TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
-        } catch (RuntimeException | Error e) {
+        } catch (Throwable e) {
             SpringUtils.closeResource(session, e);
             throw e;
         }

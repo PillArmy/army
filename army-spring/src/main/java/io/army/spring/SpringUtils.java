@@ -101,6 +101,42 @@ public abstract class SpringUtils {
         }
     }
 
+
+    @Nullable
+    public static Throwable closeResourceInSequence(final Closeable resource, @Nullable Throwable cause) {
+        try {
+            resource.close();
+        } catch (RuntimeException e) {
+            String m = String.format("resource [%s] cannot be closed,%s", resource, e.getMessage());
+            final RuntimeException error = new RuntimeException(m, e);
+            if (cause == null) {
+                cause = error;
+            } else {
+                cause.addSuppressed(error);
+            }
+        } catch (Exception e) {
+            String m = String.format("resource [%s] cannot be closed,%s", resource, e.getMessage());
+            final Exception error = new Exception(m, e);
+            if (cause == null) {
+                cause = error;
+            } else {
+                cause.addSuppressed(error);
+            }
+        } catch (Error e) {
+            if (cause == null) {
+                cause = e;
+            } else if (cause instanceof Error) {
+                cause.addSuppressed(e);
+            } else {
+                final Throwable temp = cause;
+                cause = e;
+                cause.addSuppressed(temp);
+            }
+        }
+        return cause;
+
+    }
+
     public static TransactionSystemException txSystemInvokeError(String operation, Exception cause, @Nullable String txLabel) {
         String m = String.format("transaction[label:%s] invoke operation[%s] error, %s", txLabel, operation, cause.getMessage());
         return new TransactionSystemException(m, cause);
@@ -120,4 +156,5 @@ public abstract class SpringUtils {
         String m = String.format("transaction label[%s] not suspend.", txLabel);
         return new IllegalTransactionStateException(m);
     }
+
 }

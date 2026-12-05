@@ -350,10 +350,11 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
 
         } catch (RuntimeException e) {
-            closeResource(session, e);
-            throw SpringUtils.startTransactionError(e, txLabel);
+            final RuntimeException error = SpringUtils.startTransactionError(e, txLabel);
+            SpringUtils.closeResource(session, error);
+            throw error;
         } catch (Error e) {
-            closeResource(session, e);
+            SpringUtils.closeResource(session, e);
             throw e;
         }
 
@@ -556,8 +557,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             // identity prevents the two bindings from conflicting in
             // TransactionSynchronizationManager.
             TransactionSynchronizationManager.bindResource(this.sessionFactoryWrapper, session);
-        } catch (RuntimeException | Error e) {
-            closeResource(session, e);
+        } catch (Throwable e) {
+            SpringUtils.closeResource(session, e);
             throw e;
         }
         txObject.setSession(session);

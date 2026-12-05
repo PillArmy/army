@@ -21,6 +21,7 @@ import io.army.option.Option;
 import io.army.session.RmSession;
 import io.army.session.RmSpec;
 import io.army.session.SyncResourceManager;
+import io.army.spring.SpringUtils;
 import io.army.transaction.Xid;
 import org.jspecify.annotations.Nullable;
 import org.springframework.transaction.*;
@@ -392,7 +393,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         Throwable error = null;
         for (RmStatus rmStatus : rmManager.rmStatusMap.values()) {
             if (rmStatus.closeOnTmEnd) {
-                error = closeResourceAndAddSuppressed(rmStatus.rm, error);
+                error = SpringUtils.closeResourceInSequence(rmStatus.rm, error);
             }
 
         } // loop

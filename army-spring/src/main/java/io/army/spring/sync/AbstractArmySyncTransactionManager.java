@@ -31,7 +31,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.util.Assert;
 
-import java.io.Closeable;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
@@ -1587,56 +1586,6 @@ public abstract class AbstractArmySyncTransactionManager
         return (int) timeoutMillis;
     }
 
-    protected static void closeResource(final Closeable resource, final @Nullable Throwable cause) {
-        try {
-            resource.close();
-        } catch (Throwable closeEx) {
-            if (cause != null) {
-                cause.addSuppressed(closeEx);
-            } else if (closeEx instanceof RuntimeException) {
-                throw (RuntimeException) closeEx;
-            } else {
-                throw new RuntimeException("close resource failed", closeEx);
-            }
-
-        }
-
-    }
-
-    @Nullable
-    protected static Throwable closeResourceAndAddSuppressed(final Closeable resource, @Nullable Throwable cause) {
-        try {
-            resource.close();
-        } catch (RuntimeException e) {
-            String m = String.format("resource [%s] cannot be closed,%s", resource, e.getMessage());
-            final RuntimeException error = new RuntimeException(m, e);
-            if (cause == null) {
-                cause = error;
-            } else {
-                cause.addSuppressed(error);
-            }
-        } catch (Exception e) {
-            String m = String.format("resource [%s] cannot be closed,%s", resource, e.getMessage());
-            final Exception error = new Exception(m, e);
-            if (cause == null) {
-                cause = error;
-            } else {
-                cause.addSuppressed(error);
-            }
-        } catch (Error e) {
-            if (cause == null) {
-                cause = e;
-            } else if (cause instanceof Error) {
-                cause.addSuppressed(e);
-            } else {
-                final Throwable temp = cause;
-                cause = e;
-                cause.addSuppressed(temp);
-            }
-        }
-        return cause;
-
-    }
 
 
     /// TransactionStatus variant that carries the transaction object owning a
