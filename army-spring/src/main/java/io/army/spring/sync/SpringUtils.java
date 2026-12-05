@@ -16,16 +16,14 @@
 
 package io.army.spring.sync;
 
-import io.army.transaction.Isolation;
 import io.army.session.Session;
 import io.army.session.SessionException;
+import io.army.transaction.Isolation;
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.NestedRuntimeException;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.TransactionDefinition;
-
-import io.army.lang.Nullable;
 import org.springframework.transaction.TransactionException;
-import org.springframework.transaction.TransactionStatus;
 
 public abstract class SpringUtils {
 

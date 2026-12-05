@@ -36,72 +36,102 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /// # ArmySyncTmTransactionManager
 ///
-/// Army's global XA transaction manager.
+/// Army's global XA (DTP) transaction manager.
 ///
 /// ## Role
 ///
-/// One `ArmySyncTmTransactionManager` coordinates one or more
-/// `ArmySyncRmTransactionManager` instances. The TM owns the global transaction
-/// and every branch `Xid`; each RM owns one `SyncRmSession`.
+/// One instance owns the global transaction and every branch `Xid`. It coordinates
+/// one or more `ArmySyncRmTransactionManager` instances; each RM manager owns one
+/// `SyncRmSession`, and that session is one branch of the global transaction.
 ///
 /// ```text
 /// service a -> ArmySyncTmTransactionManager
 ///   -> service b -> ArmySyncRmTransactionManager(B) -> SyncRmSession(B)
 ///   -> service c -> ArmySyncRmTransactionManager(C) -> SyncRmSession(C)
-///   -> service d -> ArmySyncRmTransactionManager(D) -> SyncRmSession(D)
 /// ```
 ///
-/// Service `a` must run inside a transaction managed by this TM. Each call from
-/// `a` to `b` / `c` / `d` then enlists one branch through the corresponding RM
-/// manager, so all branches commit or roll back together.
+/// Service `a` must run inside a transaction managed by this TM. Every call from
+/// `a` to `b` / `c` then enlists one branch through the corresponding RM manager,
+/// so all branches commit or roll back together.
 ///
-/// ## Lifecycle
+/// ## Thread binding
 ///
-/// - `doBegin` creates an `RmManager` bound to the current thread.
-/// - An RM calls {@link #enlist(SyncResourceManager, boolean)} when its session
-///   starts; `enlist` creates a branch `Xid` and calls
-///   `start(xid, TM_NO_FLAGS)`.
+/// The `RmManager` of the current transaction is bound to the current thread under
+/// `resourceKey`. `inTransaction`, `enlist` and `branchWorkEnd` read that binding;
+/// the template methods receive the same object through `TmTransactionObject`.
+///
+/// ## Branch lifecycle
+///
+/// - `doBegin` binds a new transactional `RmManager`.
+/// - An RM calls {@link #enlist(SyncResourceManager, boolean)}; `enlist` allocates
+///   a branch `Xid` and calls `start(xid, TM_NO_FLAGS)`.
 /// - An RM calls {@link #branchWorkDone(Xid)} / {@link #branchWorkRollback(Xid)}
 ///   when its service method completes; the branch is ended with `TM_SUCCESS` /
 ///   `TM_FAIL`.
-/// - The global commit runs `end` -> `prepare` -> `commit`; a single branch uses
-///   the one-phase optimization.
-/// - The global rollback ends and rolls back every active or prepared branch.
+/// - `doCommit` ends every branch, then commits:
+///     - one branch: `commit(xid, TM_ONE_PHASE)`;
+///     - multiple branches: `prepare` every branch, then commit every prepared
+///       branch.
+/// - `doRollback` ends every branch with `TM_FAIL` and rolls back every branch.
 ///
 /// ## Commit failure
 ///
-/// - An `end` or `prepare` failure throws `TransactionSystemException`; the
-///   `AbstractPlatformTransactionManager` contract calls `doRollback`, so every
-///   branch is rolled back.
-/// - A one-phase or `commit` phase failure throws `UnexpectedRollbackException`;
-///   `processCommit` catches it before `TransactionException` and does **not**
-///   call `doRollback`. The branch may already be committed or in-doubt, and
-///   rolling it back would be unsafe.
+/// - An `end` or `prepare` failure is returned to `doCommit`; `doCommit` rolls
+///   back all branches and rethrows. The error is
+///   `IllegalTransactionStateException` for a rejected branch state, or
+///   `TransactionSystemException` for a failed RM invocation.
+/// - A one-phase or two-phase `commit` failure is **not** rolled back, because the
+///   branch may already be committed or in-doubt. `commitAllRm` reports it as
+///   `HeuristicCompletionException`.
 ///
 /// ## Suspend and resume
 ///
-/// `doSuspend` ends every STARTED branch with `TM_SUSPEND` and unbinds the
-/// `RmManager`; `doResume` calls `resumeAllRm` to start every SUSPENDED branch
-/// with `TM_RESUME` and rebinds the manager. RMs that do not support those flags
-/// cause `TransactionSuspensionNotSupportedException`.
+/// `doSuspend` ends every `STARTED` branch with `TM_SUSPEND` and unbinds the
+/// `RmManager`; `doResume` starts every `SUSPENDED` branch with `TM_RESUME` and
+/// rebinds it. When a branch does not advertise the optional XA suspend/resume
+/// flag, `suspendAllRm` / `resumeAllRm` only change the branch state; this class
+/// never throws `TransactionSuspensionNotSupportedException`.
 ///
 /// @since 0.6.8
 public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransactionManager
         implements SyncXaTransactionManager {
 
+
     public static ArmySyncTmTransactionManager create() {
         return new ArmySyncTmTransactionManager();
     }
 
-    /// XA format id. 0 is OSI CCR and is never -1, which XA reserves for a null Xid.
+    /// XA format id used for every branch `Xid`.
+    ///
+    /// `0` is the OSI CCR format id; `-1` is reserved by XA for a null `Xid`, so it
+    /// is never used here.
+    ///
+    /// @see #enlist(SyncResourceManager, boolean)
     private static final int XID_FORMAT_ID = 0;
 
+    /// Thread-bound key of the current `RmManager`.
+    ///
+    /// @see #inTransaction()
+    /// @see #enlist(SyncResourceManager, boolean)
     private final Object resourceKey = new Object();
 
+    /// Create the manager. Use {@link #create()} instead.
+    ///
+    /// @see #create()
     private ArmySyncTmTransactionManager() {
     }
 
 
+    /// Return whether the current thread is bound to a global transaction owned by
+    /// this manager.
+    ///
+    /// A `RmManager` bound for `PROPAGATION_SUPPORTS` without an outer transaction
+    /// has `inTransaction == false`, so this method answers `false` even though a
+    /// binding exists.
+    ///
+    /// @see ArmySyncRmTransactionManager#doBegin(Object, TransactionDefinition)
+    /// @see ArmySyncRmTransactionManager#doCommit(DefaultTransactionStatus)
+    /// @see ArmySyncRmTransactionManager#doRollback(DefaultTransactionStatus)
     @Override
     public boolean inTransaction() {
         final RmManager rmManager;
@@ -109,6 +139,17 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmManager != null && rmManager.inTransaction;
     }
 
+    /// Enlist one RM session as a new branch of the current global transaction.
+    ///
+    /// A branch `Xid` is built from the global `gtrid`, the branch qualifier
+    /// counter and `XID_FORMAT_ID`, then `rm.start(xid, TM_NO_FLAGS)` is called.
+    /// `closeOnTmEnd` records whether `doCleanupAfterCompletion` must close the RM.
+    ///
+    /// A duplicate `Xid`, a failed `start` or an `Error` marks the global
+    /// transaction rollback-only and rethrows; a `start` failure is wrapped in
+    /// `TransactionSystemException`.
+    ///
+    /// @see ArmySyncRmTransactionManager#doBegin(Object, TransactionDefinition)
     @Override
     public void enlist(final SyncResourceManager rm, final boolean closeOnTmEnd) {
         final RmManager rmManager;
@@ -141,11 +182,22 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         }
     }
 
+    /// End one branch as a successful work unit.
+    ///
+    /// @see ArmySyncRmTransactionManager#doCommit(DefaultTransactionStatus)
+    /// @see #branchWorkEnd(Xid, int)
     @Override
     public void branchWorkDone(final Xid xid) {
         branchWorkEnd(xid, RmSession.TM_SUCCESS);
     }
 
+    /// End one branch as a failed work unit.
+    ///
+    /// The branch is marked rollback-only, so the global transaction cannot commit
+    /// it even when every other branch succeeds.
+    ///
+    /// @see ArmySyncRmTransactionManager#doRollback(DefaultTransactionStatus)
+    /// @see #branchWorkEnd(Xid, int)
     @Override
     public void branchWorkRollback(final Xid xid) {
         branchWorkEnd(xid, RmSession.TM_FAIL);
@@ -360,10 +412,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// End every branch that is still STARTED.
+    /// End every branch that still needs an end call.
     ///
-    /// `TM_SUCCESS` is used for commit; a branch that is already ENDED with the
-    /// same flag is skipped. A suspended or prepared branch rejects this call.
+    /// Each branch is delegated to {@link #endRmIfNeed}. The failures are
+    /// aggregated: the first failure is returned and every later failure is
+    /// suppressed into it.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #doRollback(DefaultTransactionStatus)
@@ -392,15 +445,18 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// End one branch.
+    /// End one branch according to its current state.
     ///
-    /// The state machine is intentionally explicit:
+    /// - `STARTED`: call `rm.end(xid, flag)`; `TM_SUSPEND` is actually sent only
+    ///   when the RM advertises `TM_SUSPEND` in `endSupportFlags`;
+    /// - `ENDED`: no-op, unless a `TM_SUCCESS` end meets a rollback-only branch,
+    ///   which is rejected;
+    /// - `SUSPENDED`: only another `TM_SUSPEND` is accepted;
+    /// - any other state: every flag except `TM_FAIL` is rejected.
     ///
-    /// - STARTED -> ENDED with the requested flag;
-    /// - ENDED with the same flag -> no-op;
-    /// - ENDED with `TM_SUCCESS` then `TM_FAIL` -> mark rollback-only, no second end;
-    /// - SUSPENDED and any other state -> protocol error; suspend/resume are
-    ///   handled by `suspendAllRm` / `resumeAllRm`.
+    /// `TM_FAIL` also marks the branch rollback-only. A rejection is an
+    /// `IllegalTransactionStateException`; a failed RM call is a
+    /// `TransactionSystemException`.
     ///
     /// @see #endAllRmIfNeed(RmManager, Collection, int)
     /// @see #branchWorkEnd(Xid, int)
@@ -466,10 +522,14 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Prepare every ENDED branch and record the RM vote.
+    /// Prepare every branch and record each RM vote.
     ///
-    /// `XA_RDONLY` branches are already committed by the RM; they are marked
-    /// READ_ONLY and skipped by the commit phase.
+    /// A globally rollback-only manager, a branch that is not `ENDED`, or a
+    /// rollback-only branch is rejected before `prepare` is called. An `XA_RDONLY`
+    /// vote is stored in `prepareState` so that `commitRm` skips the commit call.
+    ///
+    /// A rejected state is returned as `IllegalTransactionStateException`; a failed
+    /// RM call is returned as `TransactionSystemException`.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
     @Nullable
@@ -500,14 +560,20 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Commit every PREPARED branch after all RMs voted `XA_OK`.
+    /// Commit every prepared branch after all RMs voted `XA_OK`.
     ///
-    /// A failure in this phase is in-doubt: some branches may already be
-    /// committed. The exception is `UnexpectedRollbackException` on purpose, so
-    /// `AbstractPlatformTransactionManager.processCommit` does not call
-    /// `doRollback` for an already partly committed transaction.
+    /// A failure is reported as `HeuristicCompletionException`:
+    ///
+    /// - a heuristically rolled-back branch is `STATE_ROLLED_BACK` when no branch
+    ///   has committed yet, otherwise `STATE_MIXED`;
+    /// - a non-heuristic failure is `STATE_UNKNOWN`;
+    /// - any other heuristic outcome is rethrown as is.
+    ///
+    /// This phase never rolls back: some branches may already be committed, so the
+    /// caller only propagates the error.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
+    /// @see #commitRm(RmManager, RmStatus, int)
     private void commitAllRm(final RmManager rmManager, final Collection<RmStatus> rmStatuses) {
         RuntimeException error;
         int successCount = 0;
@@ -539,7 +605,13 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Commit a single branch with the XA one-phase optimization.
+    /// Commit one branch.
+    ///
+    /// `TM_ONE_PHASE` requires an `ENDED`, not rollback-only branch; `TM_NO_FLAGS`
+    /// requires a `PREPARED` branch. An `XA_RDONLY` prepared branch is marked
+    /// committed without an RM call. `XA_HEURCOM`, `XA_HEURRB` and `XA_HEURMIX`
+    /// are translated to the matching `HeuristicCompletionException` outcome; every
+    /// other failure becomes `TransactionSystemException`.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #commitAllRm(RmManager, Collection)
@@ -587,6 +659,10 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
 
     /// Roll back every branch according to its current state.
     ///
+    /// Failures are aggregated. A heuristically committed branch turns the result
+    /// into `STATE_MIXED` when at least one earlier branch rolled back; a
+    /// non-heuristic failure becomes `STATE_UNKNOWN`.
+    ///
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #doRollback(DefaultTransactionStatus)
     @Nullable
@@ -622,11 +698,12 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return mainError;
     }
 
-    /// Roll back one branch.
+    /// Roll back one branch according to its current state.
     ///
-    /// STARTED and SUSPENDED branches are ended with `TM_FAIL` first; ENDED and
-    /// PREPARED branches are rolled back directly. A COMMITTED branch cannot be
-    /// rolled back.
+    /// `ENLISTED` was never started, so only the state changes to `ROLLBACK`.
+    /// `STARTED`, `SUSPENDED`, `ENDED` and non-read-only `PREPARED` branches are
+    /// rolled back through {@link #invokeRollback}. `ROLLBACK` is a no-op. A
+    /// `COMMITTED` branch cannot be rolled back and is reported as `STATE_MIXED`.
     ///
     /// @see #rollbackAllRm(RmManager, Collection)
     @Nullable
@@ -665,6 +742,12 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return error;
     }
 
+    /// Invoke `rm.rollback(xid)` and translate the result.
+    ///
+    /// A `HeuristicCompletionException` is returned as is; `RmException` heuristic
+    /// codes are translated to the matching outcome; every other failure becomes
+    /// `TransactionSystemException`.
+    ///
     /// @see #rollbackRm(RmManager, RmStatus)
     @Nullable
     private RuntimeException invokeRollback(RmManager rmManager, RmStatus rmStatus) {
@@ -690,6 +773,8 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return error;
     }
 
+    /// End one branch with `TM_SUSPEND`.
+    ///
     /// @see #suspendAllRm(RmManager)
     @Nullable
     private RuntimeException suspendRm(final RmManager rmManager, final RmStatus rmStatus) {
@@ -702,6 +787,8 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return error;
     }
 
+    /// Start one branch with `TM_RESUME`.
+    ///
     /// @see #resumeAllRm(RmManager)
     @Nullable
     private RuntimeException resumeRm(final RmManager rmManager, final RmStatus rmStatus) {
@@ -714,18 +801,16 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return error;
     }
 
-    /// Suspend every STARTED branch with `TM_SUSPEND`.
+    /// Suspend every started branch.
     ///
-    /// `TMSUSPEND` is optional in XA. A STARTED branch requires it, so if the RM
-    /// does not advertise it in `endSupportFlags`, suspension is rejected with
-    /// `TransactionSuspensionNotSupportedException` instead of faking an end. An
-    /// ENDED branch is already disassociated and needs no suspension, so the
-    /// common case (the RM branch already finished) still works without
-    /// `TMSUSPEND`.
+    /// A `STARTED` branch is sent `end(xid, TM_SUSPEND)` only when the RM
+    /// advertises `TM_SUSPEND` in `endSupportFlags`; without that support only the
+    /// branch state changes to `SUSPENDED` (logical suspend), matching XA's
+    /// optional `TMSUSPEND`. `ENLISTED`, `ENDED` and `SUSPENDED` branches are
+    /// no-ops; any other state is rejected.
     ///
-    /// If a failure occurs after some branches were suspended, the already
-    /// suspended branches are resumed before the error is returned, so the outer
-    /// transaction remains usable.
+    /// An RM failure is accumulated and thrown after the loop, so a sibling branch
+    /// may already be suspended.
     ///
     /// @see #doSuspend(Object)
     private void suspendAllRm(final RmManager rmManager) {
@@ -773,10 +858,14 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Resume every SUSPENDED branch with `TM_RESUME`.
+    /// Resume every suspended branch.
     ///
-    /// This is the counterpart of {@link #suspendAllRm(RmManager)} and is the
-    /// method used by `doResume`.
+    /// A `SUSPENDED` branch is sent `start(xid, TM_RESUME)` only when the RM
+    /// advertises `TM_RESUME` in `startSupportFlags`; without that support only the
+    /// branch state changes back to `STARTED` (logical resume). `ENLISTED`,
+    /// `STARTED` and `ENDED` branches are no-ops; any other state is rejected.
+    ///
+    /// An RM failure is accumulated and thrown after the loop.
     ///
     /// @see #doResume(Object, Object)
     private void resumeAllRm(final RmManager rmManager) {
@@ -824,7 +913,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// End the branch identified by xid with the given end flag.
+    /// End the branch identified by `xid` on behalf of an RM manager.
+    ///
+    /// A failure marks the global transaction rollback-only and is rethrown: a
+    /// `TransactionException` as is, anything else wrapped in
+    /// `TransactionUsageException`.
     ///
     /// @see #branchWorkDone(Xid)
     /// @see #branchWorkRollback(Xid)
@@ -850,7 +943,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Return the RmManager bound to the current thread.
+    /// Return the transactional `RmManager` bound to the current thread.
+    ///
+    /// A missing or non-transactional binding is rejected.
     ///
     /// @see #enlist(SyncResourceManager, boolean)
     /// @see #branchWorkEnd(Xid, int)
@@ -863,7 +958,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmManager;
     }
 
-    /// Return the RmStatus of xid.
+    /// Return the branch status registered for `xid`.
     ///
     /// @see #branchWorkEnd(Xid, int)
     private RmStatus obtainRmStatus(final Xid xid, final RmManager rmManager) {
@@ -876,7 +971,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return rmStatus;
     }
 
-    /// Extract the RmManager from the given transaction status.
+    /// Extract the `RmManager` from the given transaction status.
+    ///
+    /// A missing manager is rejected.
     ///
     /// @see #doCommit(DefaultTransactionStatus)
     /// @see #doRollback(DefaultTransactionStatus)
@@ -894,7 +991,8 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
-    /// Build the exception thrown when an operation is rejected for the branch state.
+    /// Build the `IllegalTransactionStateException` for a rejected branch
+    /// operation.
     ///
     /// @see #endRmIfNeed(RmManager, RmStatus, int)
     /// @see #commitRm(RmManager, RmStatus, int)
@@ -906,7 +1004,7 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return new IllegalTransactionStateException(m);
     }
 
-    /// Build the exception thrown when no transaction is bound to the current thread.
+    /// Build the `IllegalTransactionStateException` for a missing thread binding.
     ///
     /// @see #obtainCurrentRmManager()
     private static IllegalTransactionStateException notInTransaction(final @Nullable RmManager rmManager) {
@@ -920,6 +1018,11 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return new IllegalTransactionStateException(m);
     }
 
+    /// Build the `TransactionSystemException` for a failed RM invocation.
+    ///
+    /// @see #enlist(SyncResourceManager, boolean)
+    /// @see #endRmIfNeed(RmManager, RmStatus, int)
+    /// @see #prepareAllRm(RmManager, Collection)
     private static TransactionException txSystemInvokeError(final RmManager rmManager,
                                                             final RmStatus rmStatus, String operation, final int flag,
                                                             Exception cause) {
@@ -928,6 +1031,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
         return new TransactionSystemException(m, cause);
     }
 
+    /// Build the `TransactionUsageException` for a failed branch work end.
+    ///
+    /// @see #branchWorkEnd(Xid, int)
     private static TransactionUsageException usageError(final RmManager rmManager,
                                                         final RmStatus rmStatus, final int flag,
                                                         Exception cause) {
@@ -937,10 +1043,18 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// Transaction object handed to Spring, carrying the current `RmManager`.
+    ///
+    /// @see #doGetTransaction(TransactionDefinition)
     private static final class TmTransactionObject implements SmartTransactionObject {
 
         private RmManager rmManager;
 
+        /// Attach the current `RmManager`.
+        ///
+        /// @see #doGetTransaction(TransactionDefinition)
+        /// @see #doBegin(Object, TransactionDefinition)
+        /// @see #doGetSessionForPropagationSupport(Object, TransactionDefinition)
         private void setRmManager(final RmManager rmManager) {
             if (this.rmManager != null) {
                 throw new IllegalStateException("rmManager non-null.");
@@ -948,6 +1062,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             this.rmManager = rmManager;
         }
 
+        /// Detach and return the current `RmManager`.
+        ///
+        /// @see #doSuspend(Object)
         private RmManager suspend() {
             final RmManager rmManager;
             rmManager = this.rmManager;
@@ -958,6 +1075,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             return rmManager;
         }
 
+        /// Delegate the rollback-only check to the current `RmManager`.
+        ///
+        /// @see RmManager#isRollbackOnly()
         @Override
         public boolean isRollbackOnly() {
             final RmManager rmManager;
@@ -965,12 +1085,22 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             return rmManager != null && rmManager.isRollbackOnly();
         }
 
+        /// No-op: Army sessions flush through their own lifecycle.
+        ///
+        /// @see SmartTransactionObject#flush()
         @Override
         public void flush() {
         }
     }
 
 
+    /// Per-thread state of one global transaction.
+    ///
+    /// It holds the branch map, the global `gtrid` and the global rollback-only
+    /// flag. A `SUPPORTS` manager is created with `inTransaction == false` and an
+    /// empty branch map.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
     private static final class RmManager implements SmartTransactionObject {
 
         private static final AtomicInteger GTRID_COUNTER = new AtomicInteger(1);
@@ -987,6 +1117,10 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
 
         private boolean rollbackOnly;
 
+        /// Create the state of one global transaction scope.
+        ///
+        /// @see #doBegin(Object, TransactionDefinition)
+        /// @see #doGetSessionForPropagationSupport(Object, TransactionDefinition)
         private RmManager(final @Nullable String txLabel, final boolean inTransaction) {
             this.txLabel = txLabel;
             this.inTransaction = inTransaction;
@@ -1000,25 +1134,36 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
             }
         }
 
+        /// Return whether the global transaction or any branch is rollback-only.
+        ///
+        /// @see TmTransactionObject#isRollbackOnly()
         @Override
         public boolean isRollbackOnly() {
             if (this.rollbackOnly) {
                 return true;
             }
+            boolean rollbackOnlyValue = false;
             for (RmStatus rmStatus : this.rmStatusMap.values()) {
                 if (rmStatus.rollbackOnly) {
-                    return true;
+                    rollbackOnlyValue = true;
+                    break;
                 }
             }
-            return false;
+            return rollbackOnlyValue;
         }
 
+        /// No-op: Army sessions flush through their own lifecycle.
+        ///
+        /// @see SmartTransactionObject#flush()
         @Override
         public void flush() {
         }
     }
 
 
+    /// State machine of one branch.
+    ///
+    /// @see RmStatus
     private enum State {
         ENLISTED,
         STARTED,
@@ -1030,6 +1175,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// State of one enlisted branch.
+    ///
+    /// @see #enlist(SyncResourceManager, boolean)
     private static final class RmStatus {
 
         private final SyncResourceManager rm;
@@ -1044,6 +1192,9 @@ public final class ArmySyncTmTransactionManager extends AbstractArmySyncTransact
 
         private int prepareState;
 
+        /// Create a branch status; a new branch starts `ENLISTED` with `XA_OK`.
+        ///
+        /// @see #enlist(SyncResourceManager, boolean)
         private RmStatus(final SyncResourceManager rm, final boolean closeOnTmEnd, final Xid xid) {
             this.rm = rm;
             this.closeOnTmEnd = closeOnTmEnd;

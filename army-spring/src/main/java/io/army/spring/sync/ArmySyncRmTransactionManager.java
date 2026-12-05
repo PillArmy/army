@@ -18,6 +18,7 @@ package io.army.spring.sync;
 
 import io.army.option.Option;
 import io.army.session.*;
+import io.army.transaction.Isolation;
 import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import io.army.transaction.Xid;
@@ -33,33 +34,47 @@ import java.util.function.Supplier;
 
 /// # ArmySyncRmTransactionManager
 ///
-/// Army's per-RM XA transaction manager.
+/// Army's per-RM XA transaction manager for one `SyncSessionFactory`.
 ///
-/// One instance manages `SyncRmSession` instances for one `SyncSessionFactory`,
-/// and participates in the global transaction owned by an `ArmySyncTmTransactionManager`.
+/// One instance manages `SyncRmSession` instances for one factory and participates
+/// in the global transaction owned by a `SyncXaTransactionManager`.
 ///
 /// ## Two modes
 ///
-/// - **Participating**: `transactionManager.inTransaction()` is true. The manager
-///   creates a session, enlists it with the TM, and binds it under a **proxy**
-///   factory key. `commit` / `rollback` only notify the TM (`branchWorkDone` /
-///   `branchWorkRollback`); the TM owns the branch commit/rollback.
-/// - **Standalone**: no global transaction. The manager starts a one-branch XA
-///   transaction and commits/rolls it back itself.
+/// - **Participating**: `transactionManager.inTransaction()` is true. `doBegin`
+///   calls `enlist(session, true)`, so the TM owns the branch and closes the
+///   session. `doCommit` / `doRollback` only call `branchWorkDone` /
+///   `branchWorkRollback`.
+/// - **Standalone**: no global transaction. `doBegin` starts a one-branch XA
+///   transaction with `start(generateFirstOSI(-1), TM_NO_FLAGS)`, and `doCommit` /
+///   `doRollback` end and commit/roll back the branch themselves.
 ///
-/// ## Why the proxy key
+/// ## Why the proxy factory key
 ///
 /// `TransactionSynchronizationManager` binds by factory identity. A local
-/// transaction manager binds its `SyncLocalSession` under the original factory;
-/// this manager binds its `SyncRmSession` under a proxy with a distinct identity,
-/// so the two bindings never conflict.
+/// transaction manager binds a `SyncLocalSession` under the original factory; this
+/// manager binds a `SyncRmSession` under `sessionFactoryProxy`, so the two
+/// bindings can coexist in the same thread.
+///
+/// ## Transaction synchronization
+///
+/// In participating mode this manager does not support Spring's
+/// `TransactionSynchronization` callbacks. The outer `ArmySyncTmTransactionManager`
+/// has already activated the thread-level synchronization, so the status created
+/// here is not a new synchronization. `afterCommit` / `afterCompletion` therefore
+/// are not triggered when a branch completes; they fire once, from the outer
+/// manager, after the global transaction commits or rolls back.
+///
+/// This manager touches `TransactionSynchronizationManager` only for session
+/// resource binding (`bindResource` / `unbindResource`), never for callback
+/// registration.
 ///
 /// ## Session ownership
 ///
-/// In participating mode the TM closes the enlisted session
-/// (`enlist(session, true)`). In standalone mode this manager closes it. A
-/// `SUPPORTS` session is never enlisted; this manager closes it even inside a
-/// global transaction.
+/// In participating mode the TM closes an enlisted session. In standalone mode
+/// this manager closes it. A support session (`PROPAGATION_SUPPORTS` without a
+/// transaction) is never enlisted, so this manager closes it even while a global
+/// transaction is active.
 ///
 /// ## Usage
 ///
@@ -74,6 +89,12 @@ import java.util.function.Supplier;
 /// @since 0.6.8
 public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransactionManager implements ArmySyncTransactionManager {
 
+    /// Create an RM transaction manager for one session factory.
+    ///
+    /// The factory must not be a proxy; this manager creates its own proxy for
+    /// thread binding.
+    ///
+    /// @see ArmySyncTmTransactionManager#create()
     public static ArmySyncRmTransactionManager create(
             final SyncXaTransactionManager transactionManager,
             final SyncSessionFactory sessionFactory) {
@@ -87,6 +108,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
     private final Supplier<SyncSessionFactory.RmSessionBuilder> rmSessionBuilderSupplier;
 
+    /// Proxy factory identity under which the current `SyncRmSession` is bound.
+    ///
+    /// @see #bindSession(RmTransactionObject, SyncRmSession)
     private final SyncSessionFactory sessionFactoryProxy;
 
     private final SyncSessionContext sessionContext;
@@ -99,6 +123,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
     private boolean useDatabaseSessionName;
 
+    /// Create the manager and its thread-binding proxy. Use {@link #create} instead.
+    ///
+    /// @see #create(SyncXaTransactionManager, SyncSessionFactory)
     private ArmySyncRmTransactionManager(
             final SyncXaTransactionManager transactionManager,
             final SyncSessionFactory sessionFactory) {
@@ -110,50 +137,91 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// Return the original session factory, not the thread-binding proxy.
+    ///
+    /// @see #create(SyncXaTransactionManager, SyncSessionFactory)
     public SyncSessionFactory getSessionFactory() {
         return this.sessionFactoryProxy.unwrap();
     }
 
+    /// Return the Spring-backed session context of this manager.
+    ///
+    /// @see #tryCurrentSession()
     public SyncSessionContext getSessionContext() {
         return this.sessionContext;
     }
 
+    /// Return whether the transaction definition name is passed as `Option.NAME`.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
     public boolean isUseTransactionName() {
         return this.useTransactionName;
     }
 
+    /// Set whether the transaction definition name is passed as `Option.NAME`.
+    ///
+    /// `Option.NAME` names the database transaction, while `Option.LABEL` only
+    /// labels it; both may be enabled.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
     public ArmySyncRmTransactionManager setUseTransactionName(boolean useTransactionName) {
         this.useTransactionName = useTransactionName;
         return this;
     }
 
+    /// Return whether the transaction definition name is passed as `Option.LABEL`.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
     public boolean isUseTransactionLabel() {
         return this.useTransactionLabel;
     }
 
+    /// Set whether the transaction definition name is passed as `Option.LABEL`.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
     public ArmySyncRmTransactionManager setUseTransactionLabel(boolean useTransactionLabel) {
         this.useTransactionLabel = useTransactionLabel;
         return this;
     }
 
+    /// Return whether the transaction timeout is also applied to the data source.
+    ///
+    /// @see #createSession(String, boolean, int, TransactionOption)
     public boolean isUseDataSourceTimeout() {
         return this.useDataSourceTimeout;
     }
 
+    /// Set whether the transaction timeout is also applied to the data source.
+    ///
+    /// When enabled, `createSession` passes `Option.TIMEOUT_MILLIS` to
+    /// `dataSourceOption`.
+    ///
+    /// @see #createSession(String, boolean, int, TransactionOption)
     public ArmySyncRmTransactionManager setUseDataSourceTimeout(boolean useDataSourceTimeout) {
         this.useDataSourceTimeout = useDataSourceTimeout;
         return this;
     }
 
+    /// Return whether the session name is also applied to the data source.
+    ///
+    /// @see #createSession(String, boolean, int, TransactionOption)
     public boolean isUseDatabaseSessionName() {
         return this.useDatabaseSessionName;
     }
 
+    /// Set whether the session name is also applied to the data source.
+    ///
+    /// When enabled, `createSession` passes `Option.NAME` to `dataSourceOption`.
+    ///
+    /// @see #createSession(String, boolean, int, TransactionOption)
     public ArmySyncRmTransactionManager setUseDatabaseSessionName(boolean useDatabaseSessionName) {
         this.useDatabaseSessionName = useDatabaseSessionName;
         return this;
     }
 
+    /// Return the session bound to the current thread, if any.
+    ///
+    /// @see SpringSyncSessionContext#tryCurrentSession()
     @Nullable
     @Override
     public SyncSession tryCurrentSession() {
@@ -194,10 +262,15 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         final SyncRmSession session;
         try {
+            final Isolation isolation;
+            isolation = SpringUtils.toArmyIsolation(definition.getIsolationLevel());
+
             final TransactionOption option;
-            option = TransactionOption.option(null, definition.isReadOnly());
+            option = TransactionOption.option(isolation, definition.isReadOnly());
+
             session = createSession(definition.getName(), definition.isReadOnly(),
                     timeoutMillis(definition.getTimeout()), option);
+
         } catch (SessionException e) {
             throw SpringUtils.wrapSessionError(e);
         }
@@ -262,6 +335,7 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             if (this.transactionManager.inTransaction()) {
                 // enlist to transaction manager
                 this.transactionManager.enlist(session, true);
+                txObject.enlisted = true;
 
                 if (!session.inTransaction()) {
                     String m = String.format("enlist rm %s failed,%s don't start rm transaction for transaction label[%s]",
@@ -272,10 +346,6 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
                 session.start(Xid.generateFirstOSI(-1), RmSession.TM_NO_FLAGS);
             }
 
-            // bind current session
-            bindSession(txObject, session);
-            txObject.enlisted = true;
-
         } catch (SessionException e) {
             closeResource(session, e);
             throw SpringUtils.wrapSessionError(e);
@@ -283,6 +353,10 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             closeResource(session, e);
             throw e;
         }
+
+        // bind current session
+        bindSession(txObject, session);
+
     }
 
     @Override
@@ -305,8 +379,8 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         try {
             session.end(xid, RmSession.TM_SUCCESS, Option.EMPTY_FUNC);
-        } catch (SessionException e) {
-            throw SpringUtils.wrapSessionError(e);
+        } catch (RuntimeException e) {
+            throw SpringUtils.handleTransactionError(e, status.getTransactionName());
         }
 
         try {
@@ -417,22 +491,33 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         final RmTransactionObject txObject = (RmTransactionObject) transaction;
         final SyncRmSession session = txObject.session;
-        if (session != null) {
-            // The TM closes a participating session; a support session was never
-            // enlisted, so this manager must close it even inside a global transaction.
-            final boolean close;
-            close = !txObject.enlisted || !this.transactionManager.inTransaction();
-            txObject.session = null;
-            txObject.enlisted = false;
-            if (close) {
-                session.close();
-            }
+
+        if (session == null) {
+            return;
         }
 
+        // The TM closes a participating session; a support session was never
+        // enlisted, so this manager must close it even inside a global transaction.
+        final boolean close;
+        close = !txObject.enlisted || !this.transactionManager.inTransaction();
+        txObject.session = null;
+        txObject.enlisted = false;
+
+        if (close) {
+            session.close();
+        }
 
     }
 
 
+    /// Build a `SyncRmSession` from the transaction settings.
+    ///
+    /// The name is applied to the session; the data-source name and timeout are
+    /// applied only when `useDatabaseSessionName` / `useDataSourceTimeout` is
+    /// enabled.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
+    /// @see #doGetSessionForPropagationSupport(Object, TransactionDefinition)
     private SyncRmSession createSession(final @Nullable String name, final boolean readOnly, final int timeoutMillis,
                                         final @Nullable TransactionOption option) {
         return this.rmSessionBuilderSupplier.get()
@@ -447,6 +532,14 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// Bind the session under the proxy factory key and attach it to the
+    /// transaction object.
+    ///
+    /// A binding failure closes the session before the exception is rethrown.
+    ///
+    /// @see #doBegin(Object, TransactionDefinition)
+    /// @see #doGetSessionForPropagationSupport(Object, TransactionDefinition)
+    /// @see #doResume(Object, Object)
     private void bindSession(final RmTransactionObject txObject, final SyncRmSession session) {
         try {
             // Must use the proxy, not the original factory: the RM/XA manager binds a
@@ -463,6 +556,10 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// Return the XA branch id of the current session.
+    ///
+    /// @see #doCommit(DefaultTransactionStatus)
+    /// @see #doRollback(DefaultTransactionStatus)
     private static Xid getXid(final SyncRmSession session) {
         final TransactionInfo info;
         info = session.transactionInfo();
@@ -473,16 +570,27 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
     }
 
 
+    /// Transaction object handed to Spring, carrying the current `SyncRmSession`.
+    ///
+    /// @see #doGetTransaction(TransactionDefinition)
     private static final class RmTransactionObject implements SavepointManager, SmartTransactionObject {
 
         private SyncRmSession session;
 
         private boolean enlisted;
 
+        /// Create an empty transaction object.
+        ///
+        /// @see #doGetTransaction(TransactionDefinition)
         private RmTransactionObject() {
         }
 
 
+        /// Attach the current session; a second session is rejected.
+        ///
+        /// @see #doGetTransaction(TransactionDefinition)
+        /// @see #doBegin(Object, TransactionDefinition)
+        /// @see #doResume(Object, Object)
         private void setSession(final SyncRmSession session) {
             if (this.session != null) {
                 throw new IllegalStateException("session non-null.");
@@ -490,6 +598,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             this.session = session;
         }
 
+        /// Detach and return the current session.
+        ///
+        /// @see #doSuspend(Object)
         private SyncRmSession suspend() {
             final SyncRmSession session = this.session;
             if (session == null) {
@@ -502,6 +613,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
 
         /*################################## blow SavepointManager method ##################################*/
 
+        /// Create a savepoint on the current session.
+        ///
+        /// @see DefaultTransactionStatus#createAndHoldSavepoint()
         @Override
         public Object createSavepoint() throws TransactionException {
             final SyncRmSession session = this.session;
@@ -515,6 +629,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             }
         }
 
+        /// Roll back to the given savepoint.
+        ///
+        /// @see DefaultTransactionStatus#rollbackToHeldSavepoint()
         @Override
         public void rollbackToSavepoint(Object savepoint) throws TransactionException {
             final SyncRmSession session = this.session;
@@ -528,6 +645,9 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
             }
         }
 
+        /// Release the given savepoint.
+        ///
+        /// @see DefaultTransactionStatus#releaseHeldSavepoint()
         @Override
         public void releaseSavepoint(Object savepoint) throws TransactionException {
             final SyncRmSession session = this.session;
@@ -542,12 +662,18 @@ public final class ArmySyncRmTransactionManager extends AbstractArmySyncTransact
         }
 
 
+        /// Delegate the rollback-only check to the current session.
+        ///
+        /// @see SmartTransactionObject#isRollbackOnly()
         @Override
         public boolean isRollbackOnly() {
             final SyncRmSession session = this.session;
             return session != null && session.isRollbackOnly();
         }
 
+        /// No-op: Army sessions flush through their own lifecycle.
+        ///
+        /// @see SmartTransactionObject#flush()
         @Override
         public void flush() {
 //            final LocalSession session = this.session;
