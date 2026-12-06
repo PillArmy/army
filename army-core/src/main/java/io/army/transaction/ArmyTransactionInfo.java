@@ -378,8 +378,6 @@ final class ArmyTransactionInfo implements TransactionInfo {
                 throw new NullPointerException("xid must be non-null");
             } else if (xaStates == null) {
                 throw new NullPointerException("xaStates must be non-null");
-            } else if (xaStates == XaStates.PREPARED) {
-                throw new IllegalArgumentException(String.format("%s error", xaStates));
             }
 
             option(option);

@@ -83,6 +83,17 @@ final class SQLiteExecutor extends JdbcExecutor implements SyncLocalExecutor {
         }
     }
 
+    @Override
+    public boolean hasMultiTransaction() {
+        // SQLite don't support multi transaction
+        return false;
+    }
+
+    @Override
+    public boolean supportsBranchInterleaving() {
+        // SQLite don't support multi transaction
+        return false;
+    }
 
     @Override
     public TransactionInfo sessionTransactionCharacteristics(final Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc)
@@ -115,7 +126,7 @@ final class SQLiteExecutor extends JdbcExecutor implements SyncLocalExecutor {
         final StringBuilder builder = new StringBuilder(168);
         int stmtCount = 0;
         if (inTransaction(Option.EMPTY_FUNC)) {
-            handleInTransaction(builder, mode);
+            builder.append(handleInTransaction(mode));
             stmtCount++;
         }
 
@@ -168,7 +179,7 @@ final class SQLiteExecutor extends JdbcExecutor implements SyncLocalExecutor {
         }
 
         // execute start transaction statements
-        finalIsolation = executeStartTransaction(stmtCount, tempIsolation, builder.toString());
+        finalIsolation = executeStartTransactionWithMultiStmt(stmtCount, tempIsolation, builder.toString(), null, null);
 
         final TransactionInfo.InfoBuilder infoBuilder;
         infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);

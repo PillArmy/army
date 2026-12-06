@@ -104,7 +104,9 @@ public abstract class RmUtils {
         final XaStates states;
         final int targetFlags;
 
-        if (info == null || (targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
+        if (info == null || (targetXid = info.valueOf(Option.XID)) == null) {
+            throw _Exceptions.rmNoTransaction(rmSpec, xid);
+        } else if (!targetXid.equals(xid)) {
             throw _Exceptions.xaNonCurrentTransaction(rmSpec, xid); // here use xid
         } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
             throw _Exceptions.xaStatesDontSupportPrepareCommand(rmSpec, targetXid, states);
@@ -122,7 +124,7 @@ public abstract class RmUtils {
     }
 
 
-    public static void validateOnePhaseCommit(RmSpec rmSpec, @Nullable TransactionInfo info, Xid xid) {
+    public static Xid validateOnePhaseCommit(RmSpec rmSpec, @Nullable TransactionInfo info, Xid xid) {
         notNullXid(rmSpec, xid);
 
         final Xid targetXid;
@@ -144,6 +146,27 @@ public abstract class RmUtils {
         } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
             throw _Exceptions.xaTransactionRollbackOnly(rmSpec, targetXid);
         }
+
+        return targetXid;
+
+    }
+
+    public static void validateOnePhaseRollback(RmSpec rmSpec, TransactionInfo info, Xid targetXid) {
+
+        final XaStates states = info.nonNullOf(Option.XA_STATES);
+        if (states != XaStates.IDLE) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(rmSpec, targetXid, states);
+        }
+
+        final int targetFlags;
+        targetFlags = info.nonNullOf(Option.XA_FLAGS);
+
+        if ((targetFlags & RmSession.TM_SUCCESS) == 0 && (targetFlags & RmSession.TM_FAIL) == 0) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(rmSpec, targetXid, states);
+        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(rmSpec, targetXid, states);
+        }
+
 
     }
 

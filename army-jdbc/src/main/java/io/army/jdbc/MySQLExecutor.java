@@ -582,7 +582,6 @@ abstract class MySQLExecutor extends JdbcExecutor {
             final Xid targetXid;
             final XaStates states;
 
-
             if (info == null || (targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
                 throw _Exceptions.xaNonCurrentTransaction(this, xid); // here use xid
             } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
@@ -695,28 +694,22 @@ abstract class MySQLExecutor extends JdbcExecutor {
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            final Xid infoXid;
-            final Xid actualXid;
+            final Xid infoXid, targetXid;
+
             final boolean onePhaseRollback;
+
             if (info != null && (infoXid = info.nonNullOf(Option.XID)).equals(xid)) {
-                // rollback current transaction
-                if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
-                    throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-                }
-                if (info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUCCESS
-                        && info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_FAIL) {
-                    throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-                }
-                actualXid = infoXid;
+                RmUtils.validateOnePhaseRollback(this, info, infoXid);
+                targetXid = infoXid;
                 onePhaseRollback = true;
             } else {
-                actualXid = xid;
+                targetXid = xid;
                 onePhaseRollback = false;
             }
 
             final StringBuilder builder = new StringBuilder(140);
             builder.append("XA ROLLBACK");
-            xidToString(actualXid, builder);
+            xidToString(targetXid, builder);
 
             executeRmStatement(builder.toString(), LOG, RmOperation.ROLLBACK, this::mapXaCode);
 

@@ -361,29 +361,9 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
         final TransactionInfo targetInfo;
         targetInfo = this.transactionInfoMap.get(xid);
-        if (targetInfo == null) {
-            throw _Exceptions.rmNoTransaction(this, xid);
-        }
 
-        final XaStates states;
         final Xid targetXid;
-        final int targetFlags;
-
-        targetXid = targetInfo.nonNullOf(Option.XID);
-        targetFlags = targetInfo.nonNullOf(Option.XA_FLAGS);
-        states = targetInfo.nonNullOf(Option.XA_STATES);
-
-        if (states != XaStates.IDLE) {
-            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states); // use infoXid
-        } else if ((targetFlags & RmSpec.TM_FAIL) != 0) {
-            throw _Exceptions.xaTransactionRollbackOnly(this, targetXid);
-        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
-            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
-        } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
-            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
-        } else if (Boolean.TRUE.equals(targetInfo.valueOf(Option.ROLLBACK_ONLY))) {
-            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
-        }
+        targetXid = RmUtils.validatePrepare(this, targetInfo, xid);
 
         final int prepareResult;
         try {
@@ -409,33 +389,18 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         RmUtils.notNullXid(this, xid);
         RmUtils.validateCommitFlag(this, flags);
 
-
         final TransactionInfo targetInfo;
         targetInfo = this.transactionInfoMap.get(xid);
 
-        final XaStates targetStates;
         final Xid targetXid;
-        final int targetFlags;
 
-        if ((flags & RmSpec.TM_ONE_PHASE) == 0) { // two-phase commit
-            if (targetInfo != null) {
-                throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid);
-            }
-            targetXid = xid;
+        final boolean onePhaseCommit = (flags & RmSpec.TM_ONE_PHASE) != 0;
+        if (onePhaseCommit) {
+            targetXid = RmUtils.validateOnePhaseCommit(this, targetInfo, xid);
         } else if (targetInfo == null) {
-            throw _Exceptions.rmNoTransaction(this, xid);
-        } else if ((targetStates = targetInfo.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
-        } else if ((targetXid = targetInfo.valueOf(Option.XID)) == null) {
-            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
-        } else if (((targetFlags = targetInfo.nonNullOf(Option.XA_FLAGS)) & RmSession.TM_FAIL) != 0) {
-            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
-        } else if ((targetFlags & RmSession.TM_SUCCESS) == 0) {
-            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
-        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
-            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
-        } else if (Boolean.TRUE.equals(targetInfo.valueOf(Option.ROLLBACK_ONLY))) {
-            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
+            targetXid = xid;
+        } else {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid);
         }
 
         try {
@@ -446,8 +411,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw wrapSessionError(e);
         }
 
-        if ((flags & RmSpec.TM_ONE_PHASE) != 0
-                && this.transactionInfoMap.remove(targetXid) != targetInfo) {
+        if (onePhaseCommit && this.transactionInfoMap.remove(targetXid) != targetInfo) {
             throw _Exceptions.concurrentModification(this);
         }
 
@@ -464,19 +428,13 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         final TransactionInfo targetInfo;
         targetInfo = this.transactionInfoMap.get(xid);
 
-        final XaStates states;
         final Xid targetXid;
 
         if (targetInfo == null) {
             targetXid = xid;
-        } else if ((states = targetInfo.valueOf(Option.XA_STATES)) == null) {
-            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, xid, null);
-        } else if (states != XaStates.IDLE && states != XaStates.PREPARED) {
-            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, xid, states);
-        } else if ((targetXid = targetInfo.valueOf(Option.XID)) == null) {
-            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, null, states);
-        } else if ((targetInfo.nonNullOf(Option.XA_FLAGS) & RmSession.TM_SUSPEND) != 0) {
-            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, targetXid, states);
+        } else {
+            targetXid = targetInfo.nonNullOf(Option.XID);
+            RmUtils.validateOnePhaseRollback(this, targetInfo, targetXid);
         }
 
         try {

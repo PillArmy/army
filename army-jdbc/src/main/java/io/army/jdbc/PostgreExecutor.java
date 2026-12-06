@@ -896,11 +896,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             final boolean onePhaseRollback;
 
             if (info != null && (targetXid = info.nonNullOf(Option.XID)).equals(xid)) {
-                // rollback current transaction
-                final XaStates states = info.nonNullOf(Option.XA_STATES);
-                if (states != XaStates.IDLE) {
-                    throw _Exceptions.xaStatesDontSupportRollbackCommand(this, targetXid, states);
-                }
+                RmUtils.validateOnePhaseRollback(this, info, targetXid);
                 onePhaseRollback = true;
                 builder.append(ROLLBACK);
             } else {
