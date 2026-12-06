@@ -32,7 +32,10 @@ import io.army.meta.ServerMeta;
 import io.army.meta.TypeMeta;
 import io.army.option.Option;
 import io.army.result.*;
-import io.army.session.*;
+import io.army.session.StreamCommander;
+import io.army.session.StreamOption;
+import io.army.session.SyncStmtOption;
+import io.army.session.TimeoutException;
 import io.army.sqltype.ArmyType;
 import io.army.sqltype.DataType;
 import io.army.sqltype.SQLType;
@@ -69,7 +72,7 @@ import java.util.stream.StreamSupport;
 /// - {@link MySQLExecutor}
 /// - {@link PostgreExecutor}
 ///
-/// Following is chinese signature:
+/// Following is Chinese signature:
 /// 当你在阅读这段代码时,我才真正在写这段代码,你阅读到哪里,我便写到哪里.
 ///
 /// @see JdbcExecutorFactory
@@ -430,6 +433,12 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
     final Isolation executeStartTransaction(final int stmtCount, final @Nullable Isolation isolation,
                                             final String multiStmtSql) throws DataAccessException {
+        return executeStartTransaction(stmtCount, isolation, multiStmtSql, null);
+    }
+
+    final Isolation executeStartTransaction(final int stmtCount, final @Nullable Isolation isolation,
+                                            final String multiStmtSql,
+                                            final @Nullable Function<Object, Integer> codeFunc) throws DataAccessException {
 
         printSqlIfNeed(this.factory, this.sessionName, getLogger(), multiStmtSql);
 
@@ -491,6 +500,9 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
             }
             return finalIsolation;
         } catch (Exception e) {
+            if (codeFunc != null && e instanceof SQLException sqlError) {
+                throw handleRmException(sqlError, multiStmtSql, codeFunc);
+            }
             throw handleException(e);
         }
 
@@ -798,6 +810,20 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
     }
 
+    final int executeSimpleStaticStatement(final String sql, final Logger logger,
+                                           final Function<Object, Integer> codeFunc) throws RmException {
+
+        try (Statement statement = this.conn.createStatement()) {
+
+            printSqlIfNeed(this.factory, this.sessionName, logger, sql);
+
+            return statement.executeUpdate(sql);
+        } catch (SQLException e) {
+            throw handleRmException(e, sql, codeFunc);
+        }
+
+    }
+
     final ArmyException handleException(Exception cause) {
         return this.factory.handleException(cause);
     }
@@ -808,6 +834,30 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         }
         // TODO
         return new RmException(cause.getMessage(), cause, RmException.XAER_RMERR);
+    }
+
+    final RmException handleRmException(final SQLException cause, final String sql,
+                                        final Function<Object, Integer> codeFunc) {
+        Integer xaCode;
+        xaCode = null;
+
+        final String sqlState;
+        sqlState = cause.getSQLState();
+
+        if (sqlState != null) {
+            xaCode = codeFunc.apply(sqlState);
+        }
+        if (xaCode == null) {
+            xaCode = codeFunc.apply(cause.getErrorCode());
+        }
+        if (xaCode == null) {
+            xaCode = RmException.XAER_RMERR;
+        }
+
+        final String m;
+        m = String.format("RM statement failed, sql[%s], sqlState[%s], errorCode[%d], message[%s].",
+                sql, sqlState, cause.getErrorCode(), cause.getMessage());
+        return new RmException(m, cause, xaCode);
     }
 
 

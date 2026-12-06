@@ -78,7 +78,7 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
         this.rollbackOnly = true;
         final TransactionInfo info = this.transactionInfo;
         if (info != null) {
-            this.transactionInfo = TransactionInfo.forRollbackOnly(info);
+            this.transactionInfo = TransactionInfo.markRollbackOnly(info);
         }
     }
 

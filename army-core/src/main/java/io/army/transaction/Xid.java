@@ -156,7 +156,7 @@ public interface Xid extends OptionSpec {
     }
 
 
-    static Xid generateFirstOSI(int txCounter) {
+    static Xid singleForOSI(int txCounter) {
         String gtrid;
         gtrid = UUID.randomUUID().toString().replace("-", "");
         if (txCounter > 0) {

@@ -103,6 +103,23 @@ final class ArmyTransactionInfo implements TransactionInfo {
     }
 
 
+    static TransactionInfo forXaResume(final TransactionInfo info) {
+        if (info.valueOf(Option.XA_STATES) != XaStates.IDLE
+                || info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUSPEND) {
+            throw illegalTransactionIfo();
+        }
+
+        final Map<Option<?>, Object> map;
+
+        map = cloneOptionMap(info);
+        map.put(Option.XA_FLAGS, RmSession.TM_RESUME);
+        map.put(Option.XA_STATES, XaStates.ACTIVE);
+
+        final ArmyTransactionInfo armyInfo = (ArmyTransactionInfo) info;
+        return new ArmyTransactionInfo(armyInfo.inTransaction, armyInfo.isolation, armyInfo.readOnly, map);
+    }
+
+
     static InfoBuilder infoBuilder(boolean inTransaction, @Nullable Isolation isolation, boolean readOnly) {
         if (isolation == null) {
             throw new NullPointerException("isolation must non-null");
@@ -206,7 +223,8 @@ final class ArmyTransactionInfo implements TransactionInfo {
             rollbackOnly = true;
         } else {
             final Object flags;
-            rollbackOnly = (flags = optionFunc.apply(Option.XA_FLAGS)) instanceof Integer
+            rollbackOnly = optionFunc.apply(Option.XA_STATES) == XaStates.IDLE
+                    && (flags = optionFunc.apply(Option.XA_FLAGS)) instanceof Integer
                     && ((Integer) flags & RmSession.TM_FAIL) != 0;
         }
         return rollbackOnly;

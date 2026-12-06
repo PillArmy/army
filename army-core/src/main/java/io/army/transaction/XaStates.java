@@ -41,6 +41,8 @@ public enum XaStates {
     /// 
     ACTIVE,
 
+    SUSPENDED,
+
     /// 
     /// This instance representing XA transaction IDLE after {@code RmSession#end(Xid, int, Function)} method.
     /// 

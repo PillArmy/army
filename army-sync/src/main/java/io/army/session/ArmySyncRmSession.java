@@ -21,15 +21,20 @@ import io.army.executor.SyncRmExecutor;
 import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.result.ChildUpdateException;
-import io.army.transaction.*;
+import io.army.transaction.TransactionInfo;
+import io.army.transaction.TransactionOption;
+import io.army.transaction.XaStates;
+import io.army.transaction.Xid;
+import io.army.util.RmUtils;
 import io.army.util._Assert;
 import io.army.util._Collections;
 import io.army.util._Exceptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ConcurrentModificationException;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -54,6 +59,8 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
     private final TransactionOption transactionOption;
 
+    private final Map<Xid, TransactionInfo> transactionInfoMap;
+
     private TransactionInfo transactionInfo;
 
     private boolean rollbackOnly;
@@ -62,26 +69,17 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     private ArmySyncRmSession(ArmySyncSessionFactory.RmBuilder builder) {
         super(builder);
         final TransactionOption option = builder.transactionOption;
-        if (option == null) {
-            this.transactionOption = TransactionOption.option();
-        } else {
-            this.transactionOption = option;
-        }
-        assert this.executor instanceof SyncRmExecutor;
+        this.transactionOption = Objects.requireNonNullElseGet(option, TransactionOption::option);
+        _Assert.isTrue(this.executor instanceof SyncRmExecutor, "executor must be SyncRmExecutor");
+
+        this.transactionInfoMap = _Collections.hashMapForSize(2);
     }
 
 
     @Override
     public boolean isRollbackOnly() {
-        if (this.rollbackOnly) {
-            return true;
-        }
         final TransactionInfo info = this.transactionInfo;
-        final Integer flags;
-        return info != null
-                && info.valueOf(Option.XA_STATES) == XaStates.IDLE
-                && (flags = info.valueOf(Option.XA_FLAGS)) != null
-                && (flags & TM_FAIL) != 0;
+        return this.rollbackOnly || (info != null && info.isRollbackOnly());
     }
 
     @Override
@@ -92,191 +90,319 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         if (this.rollbackOnly) {
             return;
         }
-        this.rollbackOnly = true;
+
         final TransactionInfo info = this.transactionInfo;
-        if (info != null) {
-            this.transactionInfo = TransactionInfo.forRollbackOnly(info);
+        if (info == null) {
+            this.rollbackOnly = true;
+        } else {
+            this.transactionInfo = TransactionInfo.markRollbackOnly(info);
         }
+    }
+
+    @Override
+    public final void start(final Xid xid, final int flags) {
+        this.start(xid, flags, this.transactionOption);
+    }
+
+    @Override
+    public final void start(final Xid xid, final int flags, final TransactionOption option) {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
+
+        RmUtils.notNullXid(this, xid);
+        RmUtils.validateStartFlag(this, flags);
+
+        final TransactionInfo resumeInfo, joinInfo;
+        switch (flags) {
+            case RmSpec.TM_NO_FLAGS: {
+                if (this.transactionInfoMap.get(xid) != null) {
+                    throw _Exceptions.existsTransaction(this, xid);
+                }
+                resumeInfo = joinInfo = null;
+            }
+            break;
+            case RmSpec.TM_RESUME: {
+                if ((resumeInfo = this.transactionInfoMap.get(xid)) == null) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
+                }
+
+                final int txFlags;
+                txFlags = resumeInfo.nonNullOf(Option.XA_FLAGS);
+                final XaStates states = resumeInfo.nonNullOf(Option.XA_STATES);
+
+                if ((txFlags & RmSpec.TM_SUSPEND) != 0) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
+                } else if (states != XaStates.SUSPENDED) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
+                }
+
+                joinInfo = null;
+            }
+            break;
+            case RmSpec.TM_JOIN: {
+                if ((joinInfo = this.transactionInfoMap.get(xid)) == null) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
+                }
+
+                final int txFlags;
+                txFlags = joinInfo.nonNullOf(Option.XA_FLAGS);
+                final XaStates states = joinInfo.nonNullOf(Option.XA_STATES);
+                if ((txFlags & RmSpec.TM_SUCCESS) != 0) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
+                } else if (states != XaStates.IDLE) {
+                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
+                }
+
+                resumeInfo = null;
+            }
+            break;
+            default:
+                throw _Exceptions.xaInvalidFlag(this, flags, "start");
+
+        } // switch
+
+
+        final TransactionInfo info;
+        try {
+            info = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
+
+        assertXaStartTransaction(xid, info, flags, option);
+
+        if (resumeInfo != null) {
+            assertXaResumeTransactionInfo(info, resumeInfo);
+            if (this.transactionInfoMap.put(xid, info) != resumeInfo) {
+                throw _Exceptions.concurrentModification(this);
+            }
+        } else if (joinInfo != null) {
+            assertXaJoinTransactionInfo(info, joinInfo);
+            if (this.transactionInfoMap.put(xid, info) != joinInfo) {
+                throw _Exceptions.concurrentModification(this);
+            }
+        } else if (this.transactionInfoMap.put(xid, info) != null) {
+            throw _Exceptions.concurrentModification(this);
+        }
+
     }
 
 
     @Override
-    public final void start(Xid xid, int flags) {
+    public final void end(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
-        } else if (this.transactionInfo != null) {
-            throw _Exceptions.existsTransaction(this);
-        } else if (xid == null) {
-            throw _Exceptions.xidIsNull();
+        }
+
+        RmUtils.notNullXid(this, xid);
+        RmUtils.validateEndFlag(this, flags);
+
+        final TransactionInfo targetInfo;
+        targetInfo = this.transactionInfoMap.get(xid);
+
+        if (targetInfo == null) {
+            throw _Exceptions.rmNoTransaction(this, xid);
+        }
+
+        final XaStates states;
+        final Xid targetXid;
+
+        targetXid = targetInfo.nonNullOf(Option.XID);
+        if ((states = targetInfo.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
+            throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states); // use infoXid
         }
 
         final TransactionInfo info;
-        info = ((SyncRmExecutor) this.executor).start(xid, flags, this.transactionOption, Option.EMPTY_FUNC);
-        assertTransactionInfo(info, this.transactionOption);
-        _Assert.isTrue(xid.equals(info.valueOf(Option.XID)), "xid not equal to info.valueOf(Option.XID)");  // fail ,executor bug
-        _Assert.isTrue(info.valueOf(Option.XA_STATES) == XaStates.ACTIVE, "info.valueOf(Option.XA_STATES) not equal to XaStates.ACTIVE");  // fail ,executor bug
-        _Assert.isTrue(info.nonNullOf(Option.XA_FLAGS) == flags, "info.nonNullOf(Option.XA_FLAGS) not equal to flags");  // fail ,executor bug
-
-        if (this.transactionInfo != null) {
-            throw new ConcurrentModificationException();
-        }
-        this.transactionInfo = info;
-        this.rollbackOnly = false;
-    }
-
-
-    @Override
-    public final void end(final @Nullable Xid xid, final int flags, Function<Option<?>, ?> optionFunc) {
-
-        final TransactionInfo lastInfo = this.transactionInfo, info;
-        final XaStates states;
-        final Xid infoXid;
-
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        } else if (xid == null) {
-            // no bug,never here
-            throw new NullPointerException();
-        } else if (lastInfo == null) {
-            throw _Exceptions.noTransaction(this);
-        } else if (!(infoXid = lastInfo.nonNullOf(Option.XID)).equals(xid)) {
-            throw _Exceptions.xaNonCurrentTransaction(xid); // use xid
-        } else if ((states = lastInfo.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
-            throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states); // use infoXid
+        try {
+            info = ((SyncRmExecutor) this.executor).end(targetXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
         }
 
-        info = ((SyncRmExecutor) this.executor).end(infoXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
+        assertXaEndTransactionInfo(targetInfo, flags, info);
 
-        assertXaEndTransactionInfo(lastInfo, flags, info);
-
-        if (this.transactionInfo != null) {
-            throw new ConcurrentModificationException();
+        if (this.transactionInfoMap.put(targetXid, info) != targetInfo) {
+            throw _Exceptions.concurrentModification(this);
         }
-        this.transactionInfo = info;
+
 
     }
 
 
     @Override
-    public final int prepare(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
+    public final int prepare(final Xid xid, Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }
 
-        final TransactionInfo lastInfo = this.transactionInfo;
+        RmUtils.notNullXid(this, xid);
+
+        final TransactionInfo targetInfo;
+        targetInfo = this.transactionInfoMap.get(xid);
+        if (targetInfo == null) {
+            throw _Exceptions.rmNoTransaction(this, xid);
+        }
 
         final XaStates states;
-        final Xid infoXid;
+        final Xid targetXid;
+        final int targetFlags;
 
-        if (lastInfo == null) {
-            throw _Exceptions.noTransaction(this);
-        } else if (!(infoXid = lastInfo.nonNullOf(Option.XID)).equals(xid)) {
-            throw _Exceptions.xaNonCurrentTransaction(xid); // use xid
-        } else if ((states = lastInfo.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-            throw _Exceptions.xaStatesDontSupportPrepareCommand(infoXid, states); // use infoXid
-        } else if ((lastInfo.nonNullOf(Option.XA_FLAGS) & RmSession.TM_FAIL) != 0 || this.rollbackOnly) {
-            throw _Exceptions.xaTransactionRollbackOnly(infoXid);
+        targetXid = targetInfo.nonNullOf(Option.XID);
+        targetFlags = targetInfo.nonNullOf(Option.XA_FLAGS);
+        states = targetInfo.nonNullOf(Option.XA_STATES);
+
+        if (states != XaStates.IDLE) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states); // use infoXid
+        } else if ((targetFlags & RmSpec.TM_FAIL) != 0) {
+            throw _Exceptions.xaTransactionRollbackOnly(this, targetXid);
+        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
+        } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
         }
 
-        final int flags;
-        flags = ((SyncRmExecutor) this.executor).prepare(infoXid, optionFunc, Option.EMPTY_FUNC); // use infoXid
-
-        if (this.transactionInfo != lastInfo) {
-            throw new ConcurrentModificationException();
+        final int prepareResult;
+        try {
+            prepareResult = ((SyncRmExecutor) this.executor).prepare(targetXid, optionFunc, Option.EMPTY_FUNC); // use infoXid
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
         }
 
-        this.transactionInfo = null;
-        this.rollbackOnly = false;
-        return flags;
+        if (this.transactionInfoMap.remove(targetXid) != targetInfo) {
+            throw _Exceptions.concurrentModification(this);
+        }
+        return prepareResult;
     }
 
     @Override
     public final void commit(final @Nullable Xid xid, final int flags, Function<Option<?>, ?> optionFunc) {
-
-        final TransactionInfo info = this.transactionInfo;
-
-        final XaStates states;
-        final Xid infoXid;
-
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
-        } else if (xid == null) {
-            // application developer no bug,never here
-            throw _Exceptions.xidIsNull();
-        } else if ((flags & TM_ONE_PHASE) == 0) { // tow phase commit
-            if (info != null && info.nonNullOf(Option.XID).equals(xid)) {
-                throw _Exceptions.xaTowPhaseXidConflict(xid);
-            }
-            ((SyncRmExecutor) this.executor).commit(xid, flags, optionFunc, Option.EMPTY_FUNC); // use xid
-        } else if (info == null) {
-            throw _Exceptions.noTransaction(this);
-        } else if (!(infoXid = info.nonNullOf(Option.XID)).equals(xid)) {
-            throw _Exceptions.xaNonCurrentTransaction(xid); // use xid
-        } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-            throw _Exceptions.xaStatesDontSupportCommitCommand(infoXid, states); // use infoXid
-        } else if (this.rollbackOnly || (info.nonNullOf(Option.XA_FLAGS) & TM_FAIL) != 0) {
-            // rollback only
-            throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-        } else {  // one phase commit
-
-            ((SyncRmExecutor) this.executor).commit(infoXid, flags, optionFunc, Option.EMPTY_FUNC); // use infoXid
-            if (this.transactionInfo != info) {
-                throw new ConcurrentModificationException();
-            }
-            this.transactionInfo = null;  // clear transactionInfo for one phase commit
-            this.rollbackOnly = false;  // clear transactionInfo for one phase commit
         }
 
-    }
+        RmUtils.notNullXid(this, xid);
+        RmUtils.validateCommitFlag(this, flags);
 
-    @Override
-    public final void rollback(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        } else if (xid == null) {
-            // application developer no bug,never here
-            throw _Exceptions.xidIsNull();
+
+        final TransactionInfo targetInfo;
+        targetInfo = this.transactionInfoMap.get(xid);
+
+        final XaStates targetStates;
+        final Xid targetXid;
+        final int targetFlags;
+
+        if ((flags & RmSpec.TM_ONE_PHASE) == 0) { // two-phase commit
+            if (targetInfo != null) {
+                throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid);
+            }
+            targetXid = xid;
+        } else if (targetInfo == null) {
+            throw _Exceptions.rmNoTransaction(this, xid);
+        } else if ((targetStates = targetInfo.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
+        } else if ((targetXid = targetInfo.valueOf(Option.XID)) == null) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
+        } else if (((targetFlags = targetInfo.nonNullOf(Option.XA_FLAGS)) & RmSession.TM_FAIL) != 0) {
+            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
+        } else if ((targetFlags & RmSession.TM_SUCCESS) == 0) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
+        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
         }
 
-        final TransactionInfo info = this.transactionInfo;
-        final XaStates states;
-        final Xid infoXid;
+        try {
+            ((SyncRmExecutor) this.executor).commit(targetXid, flags, optionFunc, Option.EMPTY_FUNC); // use xid
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
 
-        if (info == null || !((infoXid = info.nonNullOf(Option.XID)).equals(xid))) { // tow phase rollback
-            ((SyncRmExecutor) this.executor).rollback(xid, optionFunc, Option.EMPTY_FUNC);
-        } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-            throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, states);
-        } else {
-            ((SyncRmExecutor) this.executor).rollback(infoXid, optionFunc, Option.EMPTY_FUNC);  // use infoXid
-            if (this.transactionInfo != info) {
-                throw new ConcurrentModificationException();
-            }
-            this.transactionInfo = null; // clear  for one phase rollback
-            this.rollbackOnly = false; // clear  for one phase rollback
+        if ((flags & RmSpec.TM_ONE_PHASE) != 0
+                && this.transactionInfoMap.remove(targetXid) != targetInfo) {
+            throw _Exceptions.concurrentModification(this);
         }
 
 
     }
 
     @Override
-    public final void forget(final @Nullable Xid xid, Function<Option<?>, ?> optionFunc) {
+    public final void rollback(final Xid xid, Function<Option<?>, ?> optionFunc) {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
+        RmUtils.notNullXid(this, xid);
+
+        final TransactionInfo targetInfo;
+        targetInfo = this.transactionInfoMap.get(xid);
+
+        final XaStates states;
+        final Xid targetXid;
+
+        if (targetInfo == null) {
+            targetXid = xid;
+        } else if ((states = targetInfo.valueOf(Option.XA_STATES)) == null) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, xid, null);
+        } else if (states != XaStates.IDLE && states != XaStates.PREPARED) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, xid, states);
+        } else if ((targetXid = targetInfo.valueOf(Option.XID)) == null) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, null, states);
+        } else if ((targetInfo.nonNullOf(Option.XA_FLAGS) & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportRollbackCommand(this, targetXid, states);
+        }
+
+        try {
+            ((SyncRmExecutor) this.executor).rollback(targetXid, optionFunc, Option.EMPTY_FUNC);  // use infoXid
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
+
+        if (targetInfo != null && this.transactionInfoMap.remove(targetXid) != targetInfo) {
+            throw _Exceptions.concurrentModification(this);
+        }
+
+    }
+
+    @Override
+    public final void forget(final Xid xid, Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         } else if (!isSupportForget()) {
             throw _Exceptions.xaDontSupportForget(this);
-        } else if (xid == null) {
-            // application developer no bug,never here
-            throw new NullPointerException();
         }
 
-        ((SyncRmExecutor) this.executor).forget(xid, optionFunc, Option.EMPTY_FUNC);
+        RmUtils.notNullXid(this, xid);
+
+        try {
+            ((SyncRmExecutor) this.executor).forget(xid, optionFunc, Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
 
     }
 
     @Override
     public final List<Xid> recoverList(int flags, Function<Option<?>, ?> optionFunc) {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
         try (Stream<Xid> stream = recover(flags, optionFunc, ArmyStreamOptions.DEFAULT)) {
             return stream.collect(Collectors.toCollection(_Collections::arrayList));
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
         }
     }
 
@@ -285,7 +411,15 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }
-        return ((SyncRmExecutor) this.executor).recover(flags, optionFunc, option, Option.EMPTY_FUNC);
+        RmUtils.validateRecoverFlag(this, flags);
+
+        try {
+            return ((SyncRmExecutor) this.executor).recover(flags, optionFunc, option, Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
     }
 
 

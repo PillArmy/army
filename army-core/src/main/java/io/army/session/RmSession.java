@@ -17,6 +17,9 @@
 package io.army.session;
 
 
+import io.army.transaction.TransactionOption;
+import io.army.transaction.Xid;
+
 /// This interface representing RM(Resource Manager) {@link Session} in XA transaction.
 /// This interface is base interface of following :
 /// 
@@ -32,6 +35,7 @@ package io.army.session;
 public sealed interface RmSession extends Session, RmSpec permits PackageSession.PackageRmSession {
 
 
+    void start(final Xid xid, final int flags, TransactionOption option);
 
 
 }

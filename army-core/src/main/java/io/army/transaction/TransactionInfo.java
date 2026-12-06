@@ -18,12 +18,11 @@ package io.army.transaction;
 
 
 import io.army.executor.StmtExecutor;
+import io.army.lang.NonNull;
+import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.session.RmSession;
 import io.army.session.Session;
-
-import io.army.lang.NonNull;
-import io.army.lang.Nullable;
 
 /// This interface representing the transaction info of session.
 /// The developer of {@link StmtExecutor} can create the instance of this interface by following :
@@ -66,6 +65,7 @@ public interface TransactionInfo extends TransactionSpec {
     /// when this instance is returned by {@link RmSession}.
     /// 
     @Override
+    @Nullable
     <T> T valueOf(Option<T> option);
 
 
@@ -85,7 +85,7 @@ public interface TransactionInfo extends TransactionSpec {
     /// - info is unknown implementation
     /// - info's {@link TransactionInfo#inTransaction()} is false
     /// 
-    static TransactionInfo forRollbackOnly(TransactionInfo info) {
+    static TransactionInfo markRollbackOnly(TransactionInfo info) {
         return ArmyTransactionInfo.forRollbackOnly(info);
     }
 
@@ -104,6 +104,16 @@ public interface TransactionInfo extends TransactionSpec {
 
     static TransactionInfo forXaJoinEnded(int flags, TransactionInfo info) {
         return ArmyTransactionInfo.forXaJoinEnded(flags, info);
+    }
+
+    /// Resume a branch suspended by {@link #forXaEnd(int, TransactionInfo)} with
+    /// {@link RmSession#TM_SUSPEND}.
+    ///
+    /// @throws IllegalArgumentException throw when the branch is not in
+    ///         {@link XaStates#IDLE} with {@link Option#XA_FLAGS} equal to
+    ///         {@link RmSession#TM_SUSPEND}.
+    static TransactionInfo forXaResume(TransactionInfo info) {
+        return ArmyTransactionInfo.forXaResume(info);
     }
 
     interface InfoBuilder {

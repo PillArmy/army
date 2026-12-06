@@ -52,6 +52,7 @@ import io.army.type.SqlRecord;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -880,9 +881,24 @@ public abstract class _Exceptions {
         return new NoTransactionException(m);
     }
 
+    public static NoTransactionException rmNoTransaction(RmSpec rmSpec, Xid xid) {
+        String m = String.format("rm[%s] xid[%s] no transaction", rmSpec, xid);
+        return new NoTransactionException(m);
+    }
+
     public static TransactionException rollbackOnlyTransaction(Session session) {
         String m = String.format("current transaction rollback only of %s", session);
         return new TransactionUsageException(m);
+    }
+
+    public static ConcurrentModificationException concurrentModification(Object resource) {
+        String m = String.format("concurrent modification of %s", resource);
+        return new ConcurrentModificationException(m);
+    }
+
+    public static RmException xidIsNull(RmSpec rmSpec) {
+        String m = String.format("xid must be non-null for %s", rmSpec);
+        return new RmException(m, RmException.XAER_INVAL);
     }
 
     public static RmException xidIsNull() {
@@ -902,6 +918,11 @@ public abstract class _Exceptions {
         return new RmException("bytes length of gtrid beyond 64 bytes.", RmException.XAER_NOTA);
     }
 
+    public static RmException xaBusyOnOtherTransaction(RmSpec rmSpec) {
+        String m = String.format("rm[%s] session is busy with another transaction", rmSpec);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
     public static RmException xaBusyOnOtherTransaction() {
         return new RmException("session is busy with another transaction", RmException.XAER_PROTO);
     }
@@ -916,6 +937,11 @@ public abstract class _Exceptions {
         return new RmException(m, RmException.XAER_INVAL);
     }
 
+    public static RmException xaInvalidFlag(RmSpec rmSpec, final int flags, final String method) {
+        String m = String.format("rm[%s] XA invalid flag[%s] for method %s current states", rmSpec, Integer.toBinaryString(flags), method);
+        return new RmException(m, RmException.XAER_INVAL);
+    }
+
     public static RmException xaBqualBeyond64Bytes() {
         return new RmException("bytes length of bqual beyond 64 bytes.", RmException.XAER_NOTA);
     }
@@ -925,13 +951,34 @@ public abstract class _Exceptions {
         return new RmException(m, RmException.XAER_PROTO);
     }
 
+    public static RmException xaNonCurrentTransaction(RmSpec rmSpec, @Nullable Xid xid) {
+        String m = String.format("xid[%s] not current transaction of rm[%s]", xid, rmSpec);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
     public static RmException xaNonCurrentTransaction(@Nullable Xid xid) {
         String m = String.format("xid[%s] not current transaction.", xid);
         return new RmException(m, RmException.XAER_PROTO);
     }
 
+
+    public static RmException xaNotFoundBranch(RmSpec rmSpec, Xid xid, String operation) {
+        String m = String.format("rm[%s] not found %s branch for xid[%s]", rmSpec, operation, xid);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaTransactionDontSupportEndCommand(RmSpec rmSpec, @Nullable Xid xid, XaStates states) {
+        String m = String.format("rm[%s] xid[%s] current state[%s] don't support end command", rmSpec, xid, states);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
     public static RmException xaTransactionDontSupportEndCommand(@Nullable Xid xid, XaStates states) {
-        String m = String.format("%s %s don't support end command", xid, states);
+        String m = String.format("xid[%s] %s don't support end command", xid, states);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaStatesDontSupportPrepareCommand(RmSpec rmSpec, @Nullable Xid xid, XaStates states) {
+        String m = String.format("rm[%s] xid[%s] states[%s] don't support prepare command", rmSpec, xid, states);
         return new RmException(m, RmException.XAER_PROTO);
     }
 
@@ -945,9 +992,29 @@ public abstract class _Exceptions {
         return new RmException(m, RmException.XAER_PROTO);
     }
 
+    public static RmException xaStatesDontSupportCommitCommand(RmSpec rmSpec, @Nullable Xid xid, XaStates states) {
+        String m = String.format("rm[%s] xid[%s] states[%s] don't support commit command", rmSpec, xid, states);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaStatesDontSupportCommitCommand(RmSpec rmSpec, @Nullable Xid xid) {
+        String m = String.format("rm[%s] xid[%s] current states don't support commit command", rmSpec, xid);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaStatesDontSupportRollbackCommand(RmSpec rmSpec, @Nullable Xid xid, @Nullable XaStates states) {
+        String m = String.format("rm[%s] xid[%s] current states[%s] don't support rollback command", rmSpec, xid, states);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
     public static RmException xaStatesDontSupportRollbackCommand(@Nullable Xid xid, XaStates states) {
         String m = String.format("%s %s don't support rollback command", xid, states);
         return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaTransactionRollbackOnly(RmSpec rmSpec, @Nullable Xid xid) {
+        String m = String.format("rm[%s] xid[%s] is rollback-only.", rmSpec, xid);
+        return new RmException(m, RmException.XA_RBROLLBACK);
     }
 
     public static RmException xaTransactionRollbackOnly(@Nullable Xid xid) {
@@ -962,6 +1029,11 @@ public abstract class _Exceptions {
 
     public static TransactionException existsTransaction(Session session) {
         String m = String.format("%s exists transaction,couldn't start new transaction.", session);
+        return new ExistsTransactionException(m);
+    }
+
+    public static TransactionException existsTransaction(RmSpec spec, Xid xid) {
+        String m = String.format("rm[%s] exists xid[%s] transaction ,couldn't start new transaction.", spec, xid);
         return new ExistsTransactionException(m);
     }
 

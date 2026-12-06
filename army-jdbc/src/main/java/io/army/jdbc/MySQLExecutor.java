@@ -25,7 +25,10 @@ import io.army.mapping.MappingType;
 import io.army.meta.ServerMeta;
 import io.army.option.Option;
 import io.army.result.DataRecord;
-import io.army.session.*;
+import io.army.session.RmSession;
+import io.army.session.RmSpec;
+import io.army.session.SessionException;
+import io.army.session.StreamOption;
 import io.army.sqltype.DataType;
 import io.army.sqltype.MySQLType;
 import io.army.transaction.*;
@@ -43,6 +46,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.*;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -493,6 +497,8 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
     private static class RmExecutor extends MySQLExecutor implements SyncRmExecutor {
 
+        private static final Map<Object, Integer> XA_ERROR_CODE_MAP = Map.of();
+
         private TransactionInfo transactionInfo;
 
         private RmExecutor(JdbcExecutorFactory factory, Connection conn, String sessionName) {
@@ -506,10 +512,66 @@ abstract class MySQLExecutor extends JdbcExecutor {
         public final TransactionInfo start(final Xid xid, final int flags, final TransactionOption option, Function<Option<?>, ?> sessionFunc)
                 throws RmException {
 
-            if (this.transactionInfo != null) {
-                throw _Exceptions.xaBusyOnOtherTransaction();
+            if (!_StringUtils.hasText(xid.getGtrid())) {
+                throw _Exceptions.xaGtridNoText();
+            } else if (flags != RmSession.TM_NO_FLAGS
+                    && flags != RmSession.TM_JOIN
+                    && flags != RmSession.TM_RESUME) {
+                throw _Exceptions.xaInvalidFlag(flags, "start");
+            } else if ((flags & (~startSupportFlags())) != 0) {
+                throw _Exceptions.xaInvalidFlag(flags, "start");
             }
 
+            final TransactionInfo info;
+            info = this.transactionInfo;
+
+            final TransactionInfo newInfo;
+            if (info == null) {
+                if (flags != RmSession.TM_NO_FLAGS) {
+                    throw _Exceptions.xaInvalidFlag(flags, "start");
+                }
+                newInfo = startNewBranch(xid, flags, option);
+            } else {
+                final XaStates states;
+                final Xid infoXid;
+                final int lastFlags;
+
+                states = info.nonNullOf(Option.XA_STATES);
+                infoXid = info.nonNullOf(Option.XID);
+                lastFlags = info.nonNullOf(Option.XA_FLAGS);
+
+                if (states == XaStates.ACTIVE) {
+                    throw _Exceptions.xaBusyOnOtherTransaction();
+                } else if (states == XaStates.IDLE
+                        && flags == RmSession.TM_JOIN
+                        && infoXid.equals(xid)
+                        && (lastFlags & (RmSession.TM_SUSPEND | RmSession.TM_FAIL)) == 0) {
+                    final StringBuilder builder = new StringBuilder(140);
+                    builder.append("XA START");
+                    xidToString(infoXid, builder);
+                    builder.append(" JOIN");
+                    executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+                    newInfo = TransactionInfo.forXaJoinEnded(flags, info);
+                } else if (states == XaStates.IDLE
+                        && flags == RmSession.TM_RESUME
+                        && infoXid.equals(xid)
+                        && (lastFlags & RmSession.TM_SUSPEND) != 0) {
+                    final StringBuilder builder = new StringBuilder(140);
+                    builder.append("XA START");
+                    xidToString(infoXid, builder);
+                    builder.append(" RESUME");
+                    executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+                    newInfo = TransactionInfo.forXaResume(info);
+                } else {
+                    throw _Exceptions.xaInvalidFlag(flags, "start");
+                }
+            }
+
+            this.transactionInfo = newInfo;
+            return newInfo;
+        }
+
+        private TransactionInfo startNewBranch(final Xid xid, final int flags, final TransactionOption option) {
             final StringBuilder builder = new StringBuilder(140);
             final Isolation isolation;
             isolation = option.isolation();
@@ -540,29 +602,17 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
             builder.append(_Constant.SPACE_SEMICOLON_SPACE)
                     .append("XA START");
-
             xidToString(xid, builder);
-
-            if ((flags & (~startSupportFlags())) != 0) {
-                throw _Exceptions.xaInvalidFlag(flags, "start");
-            } else if ((flags & RmSession.TM_JOIN) != 0) {
-                builder.append(" JOIN");
-            } else if ((flags & RmSession.TM_RESUME) != 0) {
-                builder.append(" RESUME");
-            }
-
             stmtCount++;
 
             final Isolation finalIsolation;
-            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString());
+            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString(), XA_ERROR_CODE_MAP::get);
 
             final TransactionInfo.InfoBuilder infoBuilder;
             infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
             infoBuilder.option(xid, flags, XaStates.ACTIVE, option);
 
-            final TransactionInfo info;
-            this.transactionInfo = info = infoBuilder.build();
-            return info;
+            return infoBuilder.build();
         }
 
         /// the conversion process of xid is same with MySQL Connector/J .
@@ -571,30 +621,38 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final TransactionInfo end(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            final TransactionInfo info = this.transactionInfo;
-
-            final Xid infoXid;
-            if (info == null || (infoXid = info.valueOf(Option.XID)) == null || !infoXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
-            } else if (info.nonNullOf(Option.XA_STATES) != XaStates.ACTIVE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, info.nonNullOf(Option.XA_STATES));
+            if (flags != RmSession.TM_SUCCESS
+                    && flags != RmSession.TM_FAIL
+                    && flags != RmSession.TM_SUSPEND) {
+                throw _Exceptions.xaInvalidFlag(flags, "end");
             } else if (((~endSupportFlags()) & flags) != 0) {
                 throw _Exceptions.xaInvalidFlag(flags, "end");
             }
 
+            final TransactionInfo info;
+            info = this.transactionInfo;
+
+            final Xid infoXid;
+            final XaStates states;
+
+            if (info == null || (infoXid = info.valueOf(Option.XID)) == null || !infoXid.equals(xid)) {
+                throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
+            } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
+                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states);
+            }
+
             final StringBuilder builder = new StringBuilder(140);
             builder.append("XA END");
-
             xidToString(infoXid, builder);
-
             if ((flags & RmSession.TM_SUSPEND) != 0) {
                 builder.append(" SUSPEND");
             }
 
-            executeSimpleStaticStatement(builder.toString(), LOG);
+            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
 
             final TransactionInfo newInfo;
-            this.transactionInfo = newInfo = TransactionInfo.forXaEnd(flags, info);
+            newInfo = TransactionInfo.forXaEnd(flags, info);
+            this.transactionInfo = newInfo;
             return newInfo;
         }
 
@@ -604,32 +662,41 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final int prepare(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            final TransactionInfo info = this.transactionInfo;
+            final TransactionInfo info;
+            info = this.transactionInfo;
 
             final Xid infoXid;
+            final XaStates states;
+            final int lastFlags;
+
             if (info == null || (infoXid = info.valueOf(Option.XID)) == null || !infoXid.equals(xid)) {
                 throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
-            } else if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-            } else if ((info.nonNullOf(Option.XA_FLAGS) & RmSession.TM_FAIL) != 0) {
+            } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
+                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states);
+            } else if ((lastFlags = info.nonNullOf(Option.XA_FLAGS)) != RmSession.TM_SUCCESS) {
+                if ((lastFlags & RmSession.TM_SUSPEND) != 0) {
+                    throw _Exceptions.xaStatesDontSupportPrepareCommand(infoXid, states);
+                }
+                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
+            } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
                 throw _Exceptions.xaTransactionRollbackOnly(infoXid);
             }
+
             final StringBuilder builder = new StringBuilder(140);
 
-            final boolean readOnly = info.isReadOnly();
+            final boolean readOnly;
+            readOnly = info.isReadOnly();
             if (readOnly) {
                 builder.append("XA COMMIT");
             } else {
                 builder.append("XA PREPARE");
             }
-
             xidToString(infoXid, builder);
-
             if (readOnly) {
                 builder.append(" ONE PHASE");
             }
 
-            executeSimpleStaticStatement(builder.toString(), LOG);
+            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
 
             this.transactionInfo = null; // clear current transaction info
             return readOnly ? RmSession.XA_RDONLY : RmSession.XA_OK;
@@ -641,7 +708,9 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final void commit(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            if (((~commitSupportFlags()) & flags) != 0) {
+            if (flags != RmSession.TM_NO_FLAGS && flags != RmSession.TM_ONE_PHASE) {
+                throw _Exceptions.xaInvalidFlag(flags, "commit");
+            } else if (((~commitSupportFlags()) & flags) != 0) {
                 throw _Exceptions.xaInvalidFlag(flags, "commit");
             }
 
@@ -659,15 +728,19 @@ abstract class MySQLExecutor extends JdbcExecutor {
                 throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
             } else if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
                 throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-            } else if ((info.nonNullOf(Option.XA_FLAGS) & RmSession.TM_FAIL) != 0) {
+            } else if (info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUCCESS) {
+                if ((info.nonNullOf(Option.XA_FLAGS) & RmSession.TM_SUSPEND) != 0) {
+                    throw _Exceptions.xaStatesDontSupportCommitCommand(infoXid, info.nonNullOf(Option.XA_STATES));
+                }
+                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
+            } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
                 throw _Exceptions.xaTransactionRollbackOnly(infoXid);
             } else {
                 xidToString(infoXid, builder);
                 builder.append(" ONE PHASE");
             }
 
-
-            executeSimpleStaticStatement(builder.toString(), LOG);
+            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
 
             if ((flags & RmSession.TM_ONE_PHASE) != 0) {
                 this.transactionInfo = null; // clear for one phase
@@ -681,13 +754,19 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final void rollback(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            final TransactionInfo info = this.transactionInfo;
+            final TransactionInfo info;
+            info = this.transactionInfo;
 
-            final Xid infoXid, actualXid;
+            final Xid infoXid;
+            final Xid actualXid;
             final boolean onePhaseRollback;
             if (info != null && (infoXid = info.nonNullOf(Option.XID)).equals(xid)) {
                 // rollback current transaction
                 if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
+                    throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
+                }
+                if (info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUCCESS
+                        && info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_FAIL) {
                     throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
                 }
                 actualXid = infoXid;
@@ -697,13 +776,11 @@ abstract class MySQLExecutor extends JdbcExecutor {
                 onePhaseRollback = false;
             }
 
-
             final StringBuilder builder = new StringBuilder(140);
             builder.append("XA ROLLBACK");
-
             xidToString(actualXid, builder);
 
-            executeSimpleStaticStatement(builder.toString(), LOG);
+            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
 
             if (onePhaseRollback) {
                 this.transactionInfo = null; // clear for one phase rollback
