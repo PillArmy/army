@@ -32,6 +32,7 @@ import io.army.util._Exceptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,10 +62,6 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
     private final Map<Xid, TransactionInfo> transactionInfoMap;
 
-    private TransactionInfo transactionInfo;
-
-    private boolean rollbackOnly;
-
     /// private constructor
     private ArmySyncRmSession(ArmySyncSessionFactory.RmBuilder builder) {
         super(builder);
@@ -77,9 +74,82 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
 
     @Override
-    public boolean isRollbackOnly() {
-        final TransactionInfo info = this.transactionInfo;
-        return this.rollbackOnly || (info != null && info.isRollbackOnly());
+    public final boolean hasMultiTransaction() {
+        return this.transactionInfoMap.size() > 1;
+    }
+
+    @Override
+    public final boolean inTransaction() {
+        final Map<Xid, TransactionInfo> map = this.transactionInfoMap;
+        final int branchCount = map.size();
+
+        final boolean in;
+        if (branchCount == 1) {
+            in = map.values().iterator().next().inTransaction();
+        } else if (branchCount == 0) {
+            in = false;
+        } else {
+            throw _Exceptions.rmSessionMultiBranch(this, "inTransaction");
+        }
+        return in;
+    }
+
+
+    @Override
+    public final TransactionInfo transactionInfo() {
+        final Map<Xid, TransactionInfo> map = this.transactionInfoMap;
+        final int branchCount = map.size();
+
+        final TransactionInfo info;
+        if (branchCount == 1) {
+            info = map.values().iterator().next();
+        } else if (branchCount == 0) {
+            throw _Exceptions.noTransaction(this);
+        } else {
+            throw _Exceptions.rmSessionMultiBranch(this, "transactionInfo");
+        }
+        return info;
+    }
+
+    @Override
+    public final boolean isReadOnlyStatus() {
+        if (this.readonly) {
+            return true;
+        }
+        final Map<Xid, TransactionInfo> map = this.transactionInfoMap;
+        final int branchCount = map.size();
+
+        final boolean readOnly;
+
+        if (branchCount == 1) {
+            readOnly = map.values().iterator().next().isReadOnly();
+        } else if (branchCount == 0) {
+            readOnly = false;
+        } else {
+            throw _Exceptions.rmSessionMultiBranch(this, "isReadOnlyStatus");
+        }
+        return readOnly;
+    }
+
+    @Override
+    public final boolean hasTransactionInfo() {
+        return !this.transactionInfoMap.isEmpty();
+    }
+
+    @Override
+    public final boolean isRollbackOnly() {
+        final Map<Xid, TransactionInfo> map = this.transactionInfoMap;
+        final int branchCount = map.size();
+
+        final boolean rollbackOnly;
+        if (branchCount == 1) {
+            rollbackOnly = map.values().iterator().next().isRollbackOnly();
+        } else if (branchCount == 0) {
+            rollbackOnly = false;
+        } else {
+            throw _Exceptions.rmSessionMultiBranch(this, "isRollbackOnly");
+        }
+        return rollbackOnly;
     }
 
     @Override
@@ -87,17 +157,61 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }
-        if (this.rollbackOnly) {
-            return;
+
+        final Map<Xid, TransactionInfo> map = this.transactionInfoMap;
+        final int branchCount = map.size();
+
+        if (branchCount == 1) {
+            final TransactionInfo info = map.values().iterator().next();
+            map.put(info.nonNullOf(Option.XID), TransactionInfo.markRollbackOnly(info));
+        } else if (branchCount > 1) {
+            throw _Exceptions.rmSessionMultiBranch(this, "markRollbackOnly");
         }
 
-        final TransactionInfo info = this.transactionInfo;
+    }
+
+    @Override
+    public final boolean inTransaction(Xid xid) throws SessionException {
+        final TransactionInfo info;
+        info = this.transactionInfoMap.get(xid);
+        return info != null && info.inTransaction();
+    }
+
+    @Override
+    public final TransactionInfo transactionInfo(Xid xid) {
+        final TransactionInfo info;
+        info = this.transactionInfoMap.get(xid);
         if (info == null) {
-            this.rollbackOnly = true;
-        } else {
-            this.transactionInfo = TransactionInfo.markRollbackOnly(info);
+            throw _Exceptions.rmNoTransaction(this, xid);
+        }
+        return info;
+    }
+
+    @Nullable
+    @Override
+    public final TransactionInfo tryTransactionInfo(Xid xid) {
+        return this.transactionInfoMap.get(xid);
+    }
+
+    @Override
+    public final void markRollbackOnly(Xid xid) {
+        final TransactionInfo info = this.transactionInfoMap.get(xid);
+        if (info != null) {
+            this.transactionInfoMap.put(info.nonNullOf(Option.XID), TransactionInfo.markRollbackOnly(info));
         }
     }
+
+    @Override
+    public final boolean isRollbackOnly(Xid xid) {
+        final TransactionInfo info = this.transactionInfoMap.get(xid);
+        return info != null && info.isRollbackOnly();
+    }
+
+    @Override
+    public final Collection<Xid> holdXidCollection() {
+        return this.transactionInfoMap.keySet();
+    }
+
 
     @Override
     public final void start(final Xid xid, final int flags) {
@@ -131,7 +245,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
                 txFlags = resumeInfo.nonNullOf(Option.XA_FLAGS);
                 final XaStates states = resumeInfo.nonNullOf(Option.XA_STATES);
 
-                if ((txFlags & RmSpec.TM_SUSPEND) != 0) {
+                if ((txFlags & RmSpec.TM_SUSPEND) == 0) {
                     throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
                 } else if (states != XaStates.SUSPENDED) {
                     throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
@@ -148,7 +262,10 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
                 final int txFlags;
                 txFlags = joinInfo.nonNullOf(Option.XA_FLAGS);
                 final XaStates states = joinInfo.nonNullOf(Option.XA_STATES);
-                if ((txFlags & RmSpec.TM_SUCCESS) != 0) {
+
+                if ((txFlags & RmSpec.TM_FAIL) != 0) {
+                    throw _Exceptions.xaTransactionRollbackOnly(this, xid);
+                } else if ((txFlags & RmSpec.TM_SUCCESS) == 0) {
                     throw _Exceptions.xaNotFoundBranch(this, xid, "join");
                 } else if (states != XaStates.IDLE) {
                     throw _Exceptions.xaNotFoundBranch(this, xid, "join");
@@ -264,6 +381,8 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
         } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
             throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
+        } else if (Boolean.TRUE.equals(targetInfo.valueOf(Option.ROLLBACK_ONLY))) {
+            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
         }
 
         final int prepareResult;
@@ -315,6 +434,8 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
         } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
             throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, targetStates);
+        } else if (Boolean.TRUE.equals(targetInfo.valueOf(Option.ROLLBACK_ONLY))) {
+            throw _Exceptions.xaTransactionRollbackOnly(this, xid);
         }
 
         try {
@@ -449,6 +570,11 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
     }
 
     @Override
+    public boolean supportsBranchInterleaving() {
+        return ((SyncRmExecutor) this.executor).supportsBranchInterleaving();
+    }
+
+    @Override
     public final boolean isSameRm(final RmSpec s) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
@@ -473,7 +599,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
 
     @Override
     protected final TransactionInfo obtainTransactionInfo() {
-        return this.transactionInfo;
+        throw new UnsupportedOperationException();
     }
 
 

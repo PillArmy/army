@@ -16,6 +16,9 @@
 
 package io.army.session;
 
+import io.army.executor.RmException;
+import io.army.lang.Nullable;
+import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
 import io.army.transaction.Xid;
 
@@ -29,7 +32,7 @@ import java.util.function.Function;
 /// here ,you can download the pdf about The XA Specification.
 /// The instance of this interface is created by {@link SyncSessionFactory.RmSessionBuilder#build()}.
 /// Application developer can control XA transaction by following methods :
-/// 
+///
 /// - {@link #start(Xid, int)}
 /// - {@link #end(Xid, int, Function)}
 /// - {@link #prepare(Xid, Function)}
@@ -39,9 +42,9 @@ import java.util.function.Function;
 /// - {@link #recoverList(int, Function)}
 /// - {@link #recover(int, Function, StreamOption)}
 /// - {@link #isSupportForget()}
-/// 
+///
 /// and following methods :
-/// 
+///
 /// - {@link #inTransaction()}
 /// - {@link #hasTransactionInfo()}
 /// - {@link #isRollbackOnly()}
@@ -51,16 +54,20 @@ import java.util.function.Function;
 /// - {@link #endSupportFlags()}
 /// - {@link #recoverSupportFlags()}
 /// - {@link #isSameRm(RmSpec)}
-/// 
+///
 /// @see SyncSessionFactory
 /// @since 0.6.0
 public sealed interface SyncRmSession extends SyncSession, PackageSession.PackageRmSession, SyncResourceManager,
         RmSpec
         permits ArmySyncRmSession {
 
+    void start(Xid xid, int flags, TransactionOption option) throws RmException;
 
+    boolean inTransaction(Xid xid) throws SessionException;
 
+    TransactionInfo transactionInfo(Xid xid);
 
-
+    @Nullable
+    TransactionInfo tryTransactionInfo(Xid xid);
 
 }

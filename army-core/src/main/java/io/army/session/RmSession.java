@@ -17,25 +17,50 @@
 package io.army.session;
 
 
-import io.army.transaction.TransactionOption;
 import io.army.transaction.Xid;
+
+import java.util.Collection;
 
 /// This interface representing RM(Resource Manager) {@link Session} in XA transaction.
 /// This interface is base interface of following :
-/// 
+///
 /// - {@code io.army.sync.SyncRmSession}
 /// - {@code io.army.reactive.ReactiveRmSession}
-/// 
+///
 /// This interface extends {@link Session} for support XA interface based on
 /// the X/Open CAE Specification (Distributed Transaction Processing: The XA Specification).
 /// This document is published by The Open Group and available at
 /// <a href="http://www.opengroup.org/public/pubs/catalog/c193.htm">The XA Specification</a>,
 /// here ,you can download the pdf about The XA Specification.
+///
 /// @since 0.6.0
 public sealed interface RmSession extends Session, RmSpec permits PackageSession.PackageRmSession {
 
 
-    void start(final Xid xid, final int flags, TransactionOption option);
+    @Override
+    boolean inTransaction() throws SessionException;
+
+
+    @Override
+    boolean isRollbackOnly();
+
+    @Override
+    void markRollbackOnly();
+
+    @Override
+    boolean hasTransactionInfo();
+
+    @Override
+    boolean isReadOnlyStatus();
+
+    boolean supportsBranchInterleaving();
+
+    void markRollbackOnly(Xid xid);
+
+    @Override
+    boolean isRollbackOnly(Xid xid);
+
+    Collection<Xid> holdXidCollection();
 
 
 }

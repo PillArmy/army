@@ -20,7 +20,6 @@ import io.army.ArmyException;
 import io.army.criteria.*;
 import io.army.criteria.impl.inner.*;
 import io.army.executor.DataAccessException;
-import io.army.executor.DriverSpiHolder;
 import io.army.executor.SyncExecutor;
 import io.army.function.PageConstructor;
 import io.army.lang.Nullable;
@@ -90,38 +89,6 @@ non-sealed abstract class ArmySyncSession extends ArmySession<ArmySyncSessionFac
         return 0L;
     }
 
-    @Override
-    public final boolean inTransaction() {
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        }
-
-        if (this.factory.jdbcDriver || !(this instanceof DriverSpiHolder)) {
-            // JDBC don't support to get the state from database client protocol.
-            final TransactionInfo info = obtainTransactionInfo();
-            return info != null && info.inTransaction();
-        }
-        // due to session open driver spi to application developer, TransactionInfo probably error.
-        return this.executor.inTransaction(Option.EMPTY_FUNC);
-    }
-
-
-    @Override
-    public final TransactionInfo transactionInfo() {
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        }
-        final TransactionInfo info;
-        info = obtainTransactionInfo();
-        if (info != null) {
-            return info;
-        }
-        try {
-            return this.executor.transactionInfo(Option.EMPTY_FUNC);
-        } catch (Exception e) {
-            throw ArmySession.wrapSessionError(e);
-        }
-    }
 
     @Override
     public final TransactionInfo sessionTransactionCharacteristics() {

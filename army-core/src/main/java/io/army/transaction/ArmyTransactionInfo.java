@@ -20,15 +20,17 @@ import io.army.lang.NonNull;
 import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.session.RmSession;
+import io.army.session.RmSpec;
 import io.army.util._Collections;
+import io.army.util._Exceptions;
 import io.army.util._StringUtils;
 
-import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
 /// This class is package class.
+///
 /// @since 0.6.0
 final class ArmyTransactionInfo implements TransactionInfo {
 
@@ -52,6 +54,9 @@ final class ArmyTransactionInfo implements TransactionInfo {
 
 
     static TransactionInfo forRollbackOnly(final TransactionInfo info) {
+        if (info.isRollbackOnly()) {
+            return info;
+        }
         final Map<Option<?>, Object> map;
 
         map = cloneOptionMap(info);
@@ -77,25 +82,43 @@ final class ArmyTransactionInfo implements TransactionInfo {
             throw illegalTransactionIfo();
         }
 
+        final int bitSet = (RmSpec.TM_SUCCESS | RmSpec.TM_FAIL | RmSpec.TM_SUSPEND);
+        if ((flags & (~bitSet)) != 0) {
+            throw _Exceptions.xaInvalidFlag(null, flags, "end");
+        }
+
         final Map<Option<?>, Object> map;
 
+        final int targetFlags = info.nonNullOf(Option.XA_FLAGS);
+
         map = cloneOptionMap(info);
-        map.put(Option.XA_FLAGS, flags);
+        map.put(Option.XA_FLAGS, targetFlags | flags);
         map.put(Option.XA_STATES, XaStates.IDLE);
 
         final ArmyTransactionInfo armyInfo = (ArmyTransactionInfo) info;
         return new ArmyTransactionInfo(armyInfo.inTransaction, armyInfo.isolation, armyInfo.readOnly, map);
     }
 
-    static TransactionInfo forXaJoinEnded(final int flags, final TransactionInfo info) {
+    static TransactionInfo forXaStarWithJoin(final TransactionInfo info) {
         if (info.valueOf(Option.XA_STATES) != XaStates.IDLE) {
+            throw illegalTransactionIfo();
+        }
+
+        final int targetFlags = info.nonNullOf(Option.XA_FLAGS);
+        if ((targetFlags & RmSpec.TM_FAIL) != 0) {
+            throw illegalTransactionIfo();
+        } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
             throw illegalTransactionIfo();
         }
 
         final Map<Option<?>, Object> map;
 
+        int newFlags = targetFlags;
+        newFlags = newFlags & (~RmSpec.TM_SUCCESS);
+        newFlags |= RmSpec.TM_JOIN;
+
         map = cloneOptionMap(info);
-        map.put(Option.XA_FLAGS, flags);
+        map.put(Option.XA_FLAGS, newFlags);
         map.put(Option.XA_STATES, XaStates.ACTIVE);
 
         final ArmyTransactionInfo armyInfo = (ArmyTransactionInfo) info;
@@ -137,7 +160,7 @@ final class ArmyTransactionInfo implements TransactionInfo {
             throw illegalTransactionIfo();
         }
 
-        final Map<Option<?>, Object> map = _Collections.hashMapForSize(armyInfo.optionSet.size() + 1);
+        final Map<Option<?>, Object> map = _Collections.hashMapForSize(armyInfo.optionSet.size() + 3);
         for (Option<?> option : armyInfo.optionSet) {
             map.put(option, armyInfo.optionFunc.apply(option));
         }
@@ -184,7 +207,7 @@ final class ArmyTransactionInfo implements TransactionInfo {
         this.isolation = isolation;
         this.readOnly = readOnly;
         this.optionFunc = Option.EMPTY_FUNC;
-        this.optionSet = Collections.emptySet();
+        this.optionSet = Set.of();
     }
 
 
@@ -193,12 +216,13 @@ final class ArmyTransactionInfo implements TransactionInfo {
         this.isolation = isolation;
         this.readOnly = readOnly;
 
-        if (map.size() == 0) {
+        if (map.isEmpty()) {
             this.optionFunc = Option.EMPTY_FUNC;
-            this.optionSet = Collections.emptySet();
+            this.optionSet = Set.of();
         } else {
-            this.optionFunc = map::get;
-            this.optionSet = Collections.unmodifiableSet(map.keySet());
+            final Map<Option<?>, Object> immutableMap = Map.copyOf(map);
+            this.optionFunc = immutableMap::get;
+            this.optionSet = immutableMap.keySet();
         }
 
 

@@ -551,7 +551,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
                     xidToString(infoXid, builder);
                     builder.append(" JOIN");
                     executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
-                    newInfo = TransactionInfo.forXaJoinEnded(flags, info);
+                    newInfo = TransactionInfo.forXaStartJoin(flags, info);
                 } else if (states == XaStates.IDLE
                         && flags == RmSession.TM_RESUME
                         && infoXid.equals(xid)

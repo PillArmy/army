@@ -863,6 +863,11 @@ public abstract class _Exceptions {
         return new SessionFactoryException(m);
     }
 
+    public static SessionException rmSessionMultiBranch(RmSession session, String operation) {
+        String m = String.format("%s have multi xa branch transaction , don't support %s() without xid.", session, operation);
+        return new SessionException(m);
+    }
+
 
     public static SessionException readOnlySession(Session session) {
         String m;
@@ -901,11 +906,6 @@ public abstract class _Exceptions {
         return new RmException(m, RmException.XAER_INVAL);
     }
 
-    public static RmException xidIsNull() {
-        return new  RmException("xid must be non-null", RmException.XAER_INVAL);
-    }
-
-
     public static RmException xaGtridNoText() {
         return new RmException("gtrid of xid must have text.", RmException.XAER_NOTA);
     }
@@ -919,7 +919,12 @@ public abstract class _Exceptions {
     }
 
     public static RmException xaBusyOnOtherTransaction(RmSpec rmSpec) {
-        String m = String.format("rm[%s] session is busy with another transaction", rmSpec);
+        String m = String.format("rm[%s] is busy with another transaction", rmSpec);
+        return new RmException(m, RmException.XAER_PROTO);
+    }
+
+    public static RmException xaBusyOnOtherTransaction(RmSpec rmSpec, Xid xid) {
+        String m = String.format("rm[%s] is busy with another transaction, reject xid[%s]", rmSpec, xid);
         return new RmException(m, RmException.XAER_PROTO);
     }
 
@@ -937,7 +942,7 @@ public abstract class _Exceptions {
         return new RmException(m, RmException.XAER_INVAL);
     }
 
-    public static RmException xaInvalidFlag(RmSpec rmSpec, final int flags, final String method) {
+    public static RmException xaInvalidFlag(@Nullable RmSpec rmSpec, final int flags, final String method) {
         String m = String.format("rm[%s] XA invalid flag[%s] for method %s current states", rmSpec, Integer.toBinaryString(flags), method);
         return new RmException(m, RmException.XAER_INVAL);
     }
@@ -1064,7 +1069,6 @@ public abstract class _Exceptions {
                 , field, Generator.class.getName(), GeneratorType.POST, field.javaType().getName());
         return new MetaException(m);
     }
-
 
 
     @Deprecated
@@ -1522,8 +1526,8 @@ public abstract class _Exceptions {
         return new DataAccessException(m);
     }
 
-    public static DataAccessException primitiveNullColumn(String label,Class<?> beanClass) {
-        String m = String.format("property[%s.%s] is primitive ,but database return null", beanClass.getName(),label);
+    public static DataAccessException primitiveNullColumn(String label, Class<?> beanClass) {
+        String m = String.format("property[%s.%s] is primitive ,but database return null", beanClass.getName(), label);
         return new DataAccessException(m);
     }
 

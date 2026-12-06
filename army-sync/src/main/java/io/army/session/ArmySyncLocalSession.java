@@ -29,10 +29,10 @@ import io.army.util._Exceptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ConcurrentModificationException;
 import java.util.function.Function;
 
 /// This class is a implementation of {@link SyncLocalSession}
+///
 /// @see ArmySyncSessionFactory
 non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLocalSession {
 
@@ -51,9 +51,9 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
 
     private TransactionInfo transactionInfo;
 
-    private boolean rollbackOnly;
 
     /// private constructor
+    ///
     /// @see ArmySyncLocalSession#create(ArmySyncSessionFactory.LocalBuilder)
     private ArmySyncLocalSession(final ArmySyncSessionFactory.LocalBuilder builder) {
         super(builder);
@@ -63,23 +63,85 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
 
     @Override
     public final boolean isRollbackOnly() {
-        if (this.rollbackOnly) {
-            return true;
-        }
         final TransactionInfo info = this.transactionInfo;
         return info != null && info.isRollbackOnly();
     }
 
     @Override
     public final void markRollbackOnly() {
-        if (this.rollbackOnly) {
-            return;
-        }
-        this.rollbackOnly = true;
         final TransactionInfo info = this.transactionInfo;
         if (info != null) {
             this.transactionInfo = TransactionInfo.markRollbackOnly(info);
         }
+    }
+
+    @Override
+    public final boolean inTransaction() {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
+
+        final boolean inTx;
+        if (this.factory.jdbcDriver || !(this instanceof DriverSpiHolder)) {
+            // JDBC don't support to get the state from database client protocol.
+            final TransactionInfo info = this.transactionInfo;
+            inTx = info != null && info.inTransaction();
+        } else {
+            // due to session open driver spi to application developer, TransactionInfo probably error.
+            inTx = this.executor.inTransaction(Option.EMPTY_FUNC);
+        }
+        return inTx;
+    }
+
+    @Override
+    public final TransactionInfo transactionInfo() {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
+        final TransactionInfo info;
+        info = this.transactionInfo;
+        if (info != null) {
+            return info;
+        }
+        try {
+            return this.executor.transactionInfo(Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw ArmySession.wrapSessionError(e);
+        }
+    }
+
+    @Override
+    public final boolean isReadOnlyStatus() {
+        if (isClosed()) {
+            throw _Exceptions.sessionClosed(this);
+        }
+        final boolean readOnlyStatus;
+        final TransactionInfo info;
+        if (this.readonly) {
+            readOnlyStatus = true;
+        } else if ((info = this.transactionInfo) == null) {
+            readOnlyStatus = false;
+        } else {
+            readOnlyStatus = info.inTransaction() && info.isReadOnly();
+        }
+        return readOnlyStatus;
+    }
+
+    @Override
+    public final boolean hasTransactionInfo() {
+        return this.transactionInfo != null;
+    }
+
+    @Override
+    public final boolean hasMultiTransaction() {
+        return this.executor.hasMultiTransaction();
+    }
+
+    @Override
+    public final boolean supportsBranchInterleaving() {
+        return this.executor.supportsBranchInterleaving();
     }
 
     @Override
@@ -120,14 +182,20 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
         } //    if (existTransaction != null)
 
         final TransactionInfo info;
-        info = ((SyncLocalExecutor) this.executor).startTransaction(option, mode, Option.EMPTY_FUNC);
+        try {
+            info = ((SyncLocalExecutor) this.executor).startTransaction(option, mode, Option.EMPTY_FUNC);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
+
         assertTransactionInfo(info, option);
 
         if (this.transactionInfo != null) {
-            throw new ConcurrentModificationException();
+            throw _Exceptions.concurrentModification(this);
         }
         this.transactionInfo = info;
-        this.rollbackOnly = false;
         return info;
     }
 
@@ -136,18 +204,32 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
         this.commit(Option.EMPTY_FUNC);
     }
 
+    @Nullable
     @Override
     public final TransactionInfo commit(final Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
-        } else if (isRollbackOnly()) {
+        }
+        if (isRollbackOnly()) {
             throw _Exceptions.rollbackOnlyTransaction(this);
         }
 
-        final TransactionInfo info;
-        info = commitOrRollback(true, optionFunc);
-        this.transactionInfo = info;
-        return info;
+        final TransactionInfo oldInfo, newInfo;
+        oldInfo = this.transactionInfo;
+
+        try {
+            newInfo = commitOrRollback(true, optionFunc);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
+
+        if (this.transactionInfo != oldInfo) {
+            throw _Exceptions.concurrentModification(this);
+        }
+        this.transactionInfo = newInfo;
+        return newInfo;
     }
 
 
@@ -170,17 +252,28 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
         rollback(Option.EMPTY_FUNC);
     }
 
+    @Nullable
     @Override
     public final TransactionInfo rollback(final Function<Option<?>, ?> optionFunc) {
         if (isClosed()) {
             throw _Exceptions.sessionClosed(this);
         }
 
-        final TransactionInfo newInfo;
-        newInfo = commitOrRollback(false, optionFunc);
+        final TransactionInfo oldInfo, newInfo;
+        oldInfo = this.transactionInfo;
 
+        try {
+            newInfo = commitOrRollback(false, optionFunc);
+        } catch (SessionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw wrapSessionError(e);
+        }
+
+        if (this.transactionInfo != oldInfo) {
+            throw _Exceptions.concurrentModification(this);
+        }
         this.transactionInfo = newInfo;
-        this.rollbackOnly = false;
         return newInfo;
     }
 

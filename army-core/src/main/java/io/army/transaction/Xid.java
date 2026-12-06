@@ -62,7 +62,6 @@ public interface Xid extends OptionSpec {
     /// - If non-null,branch transaction identifier must have text
     ///
     /// @return a branch qualifier
-    @Nullable
     String getBqual();
 
     /// Obtain the format identifier part of the XID.
@@ -141,7 +140,7 @@ public interface Xid extends OptionSpec {
     /// @param gtrid must have text
     /// @param bqual null or must have text
     /// @throws IllegalArgumentException throw when gtrid or bqual error.
-    static Xid from(String gtrid, @Nullable String bqual, int formatId) {
+    static Xid from(String gtrid, String bqual, int formatId) {
         return ArmyXid.from(gtrid, bqual, formatId, Option.EMPTY_FUNC);
     }
 
@@ -151,7 +150,7 @@ public interface Xid extends OptionSpec {
     /// @param bqual null or must have text
     /// @throws IllegalArgumentException throw when gtrid or bqual error.
     /// @throws NullPointerException     throw when optionFunc is null
-    static Xid from(String gtrid, @Nullable String bqual, int formatId, Function<Option<?>, ?> optionFunc) {
+    static Xid from(String gtrid, String bqual, int formatId, Function<Option<?>, ?> optionFunc) {
         return ArmyXid.from(gtrid, bqual, formatId, optionFunc);
     }
 

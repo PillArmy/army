@@ -57,6 +57,11 @@ public interface StmtExecutor extends OptionSpec, DriverSpiHolder {
 
     boolean isSameFactory(StmtExecutor s);
 
+    boolean hasMultiTransaction();
+
+    boolean supportsBranchInterleaving();
+
+
     /// override {@link Object#toString()}
     /// @return driver info, contain :
     /// - implementation class name

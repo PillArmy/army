@@ -102,8 +102,8 @@ public interface TransactionInfo extends TransactionSpec {
         return ArmyTransactionInfo.forXaEnd(flags, info);
     }
 
-    static TransactionInfo forXaJoinEnded(int flags, TransactionInfo info) {
-        return ArmyTransactionInfo.forXaJoinEnded(flags, info);
+    static TransactionInfo forXaStartJoin(TransactionInfo info) {
+        return ArmyTransactionInfo.forXaStarWithJoin(info);
     }
 
     /// Resume a branch suspended by {@link #forXaEnd(int, TransactionInfo)} with

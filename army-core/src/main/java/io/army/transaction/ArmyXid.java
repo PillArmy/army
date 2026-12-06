@@ -32,8 +32,8 @@ final class ArmyXid implements Xid {
                         @Nullable Function<Option<?>, ?> optionFunc) {
         if (!_StringUtils.hasText(gtrid)) {
             throw new IllegalArgumentException("gtrid must have text");
-        } else if (bqual != null && !_StringUtils.hasText(gtrid)) {
-            throw new IllegalArgumentException("bqual must be null or  have text");
+        } else if (bqual == null) {
+            throw new IllegalArgumentException("bqual must be not null");
         } else if (optionFunc == null) {
             throw new NullPointerException();
         }

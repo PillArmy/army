@@ -17,6 +17,7 @@
 package io.army.session;
 
 import io.army.executor.StmtExecutor;
+import io.army.transaction.Xid;
 
 /// This interface is base interface of following :
 ///
@@ -141,5 +142,9 @@ public interface RmSpec {
 
     /// @throws SessionException throw when underlying database session have closed.
     boolean isSameRm(RmSpec s) throws SessionException;
+
+    boolean isRollbackOnly(Xid xid);
+
+    boolean supportsBranchInterleaving();
 
 }

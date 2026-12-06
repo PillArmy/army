@@ -20,7 +20,6 @@ package io.army.session;
 import io.army.codec.JsonCodec;
 import io.army.codec.XmlCodec;
 import io.army.dialect.Database;
-import io.army.executor.StmtExecutor;
 import io.army.lang.Nullable;
 import io.army.meta.TableMeta;
 import io.army.result.ChildUpdateException;
@@ -78,6 +77,10 @@ public sealed interface Session extends CloseableSpec, SessionSpec permits Local
     /// ```
     /// @return true : session hold one  {@link TransactionInfo} instance.
     boolean hasTransactionInfo();
+
+    boolean hasMultiTransaction();
+
+    boolean supportsBranchInterleaving();
 
     /// Test session is whether rollback only or not.
     /// How to mark {@link Session}'s rollback only status ?

@@ -105,28 +105,6 @@ abstract class ArmySession<F extends ArmySessionFactory> implements PackageSessi
     }
 
     @Override
-    public final boolean isReadOnlyStatus() {
-        if (isClosed()) {
-            throw _Exceptions.sessionClosed(this);
-        }
-        final boolean readOnlyStatus;
-        final TransactionInfo info;
-        if (this.readonly) {
-            readOnlyStatus = true;
-        } else if ((info = obtainTransactionInfo()) == null) {
-            readOnlyStatus = false;
-        } else {
-            readOnlyStatus = info.inTransaction() && info.isReadOnly();
-        }
-        return readOnlyStatus;
-    }
-
-    @Override
-    public final boolean hasTransactionInfo() {
-        return obtainTransactionInfo() != null;
-    }
-
-    @Override
     public final Visible visible() {
         return this.visible;
     }

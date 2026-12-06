@@ -89,7 +89,7 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
     private final long identifier;
 
-    private final MappingHandler typeMappingHandler;
+    final MappingHandler mappingHandler;
 
     /// True : application developer have got the {@link Connection} instance,
     /// so {@link TransactionInfo} perhaps error.
@@ -106,7 +106,7 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         } else {
             this.identifier = 0L;
         }
-        this.typeMappingHandler = factory.mappingEnv.mappingHandler();
+        this.mappingHandler = factory.mappingEnv.mappingHandler();
     }
 
 
@@ -810,8 +810,9 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
     }
 
-    final int executeSimpleStaticStatement(final String sql, final Logger logger,
-                                           final Function<Object, Integer> codeFunc) throws RmException {
+
+    final int executeRmStatement(final String sql, final Logger logger, RmOperation operation,
+                                 BiFunction<RmOperation, SQLException, Integer> codeFunc) {
 
         try (Statement statement = this.conn.createStatement()) {
 
@@ -819,7 +820,13 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
             return statement.executeUpdate(sql);
         } catch (SQLException e) {
-            throw handleRmException(e, sql, codeFunc);
+            final Integer xaCode;
+            xaCode = codeFunc.apply(operation, e);
+
+            final String m;
+            m = String.format("rm[%s] %s failed, xaCode[%s] sqlState[%s], errorCode[%d], message :\n%s",
+                    this, operation, xaCode, e.getSQLState(), e.getErrorCode(), e.getMessage());
+            throw new RmException(m, e, xaCode);
         }
 
     }
@@ -834,30 +841,6 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         }
         // TODO
         return new RmException(cause.getMessage(), cause, RmException.XAER_RMERR);
-    }
-
-    final RmException handleRmException(final SQLException cause, final String sql,
-                                        final Function<Object, Integer> codeFunc) {
-        Integer xaCode;
-        xaCode = null;
-
-        final String sqlState;
-        sqlState = cause.getSQLState();
-
-        if (sqlState != null) {
-            xaCode = codeFunc.apply(sqlState);
-        }
-        if (xaCode == null) {
-            xaCode = codeFunc.apply(cause.getErrorCode());
-        }
-        if (xaCode == null) {
-            xaCode = RmException.XAER_RMERR;
-        }
-
-        final String m;
-        m = String.format("RM statement failed, sql[%s], sqlState[%s], errorCode[%d], message[%s].",
-                sql, sqlState, cause.getErrorCode(), cause.getMessage());
-        return new RmException(m, cause, xaCode);
     }
 
 
@@ -1271,7 +1254,7 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         TypeMappingBundle bundle;
         for (int i = 0; i < columnCount; i++) {
 
-            bundle = this.typeMappingHandler.handleType(meta.getColumnTypeName(i + 1));
+            bundle = this.mappingHandler.handleType(meta.getColumnTypeName(i + 1));
             dataTypeArray[i] = bundle.dataType;
             typeArray[i] = bundle.mappingType;
 
@@ -1738,7 +1721,7 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
             }
 
             final TypeMappingBundle bundle;
-            bundle = this.typeMappingHandler.handleType(resultSet.getMetaData().getColumnTypeName(1));
+            bundle = this.mappingHandler.handleType(resultSet.getMetaData().getColumnTypeName(1));
 
             final DataType sqlType;
             sqlType = bundle.dataType;
@@ -3608,6 +3591,16 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
 
     } //JdbcBatchQuery
+
+
+    enum RmOperation {
+        START,
+        END,
+        PREPARE,
+        COMMIT,
+        ROLLBACK,
+        FORGET
+    }
 
 
 }
