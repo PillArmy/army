@@ -17,7 +17,11 @@
 package io.army.util;
 
 import io.army.lang.Nullable;
+import io.army.option.Option;
+import io.army.session.RmSession;
 import io.army.session.RmSpec;
+import io.army.transaction.TransactionInfo;
+import io.army.transaction.XaStates;
 import io.army.transaction.Xid;
 
 public abstract class RmUtils {
@@ -69,6 +73,78 @@ public abstract class RmUtils {
         } else if ((flags & (~rmSpec.recoverSupportFlags())) != 0) {
             throw _Exceptions.xaInvalidFlag(rmSpec, flags, "recover");
         }
+    }
+
+
+    public static TransactionInfo simpleHandleXaJoin(RmSpec rmSpec, @Nullable TransactionInfo info, Xid xid) {
+        if (info == null) {
+            throw _Exceptions.xaNotFoundBranch(rmSpec, xid, "join");
+        }
+
+        final int targetFlags = info.nonNullOf(Option.XA_FLAGS);
+        final XaStates states = info.nonNullOf(Option.XA_STATES);
+
+        if (!xid.equals(info.nonNullOf(Option.XID))) {
+            throw _Exceptions.xaNotFoundBranch(rmSpec, xid, "join");
+        } else if ((targetFlags & RmSpec.TM_FAIL) != 0) {
+            throw _Exceptions.xaTransactionRollbackOnly(rmSpec, xid);
+        } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
+            throw _Exceptions.xaNotFoundBranch(rmSpec, xid, "join");
+        } else if (states != XaStates.IDLE) {
+            throw _Exceptions.xaNotFoundBranch(rmSpec, xid, "join");
+        }
+
+        return TransactionInfo.forXaStartJoin(info);
+    }
+
+    public static Xid validatePrepare(RmSpec rmSpec, @Nullable TransactionInfo info, Xid xid) {
+        notNullXid(rmSpec, xid);
+
+        final Xid targetXid;
+        final XaStates states;
+        final int targetFlags;
+
+        if (info == null || (targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
+            throw _Exceptions.xaNonCurrentTransaction(rmSpec, xid); // here use xid
+        } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(rmSpec, targetXid, states);
+        } else if (((targetFlags = info.nonNullOf(Option.XA_FLAGS)) & RmSession.TM_SUCCESS) == 0) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(rmSpec, targetXid, states);
+        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportPrepareCommand(rmSpec, targetXid, states);
+        } else if ((targetFlags & RmSession.TM_FAIL) != 0) {
+            throw _Exceptions.xaTransactionRollbackOnly(rmSpec, targetXid);
+        } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
+            throw _Exceptions.xaTransactionRollbackOnly(rmSpec, targetXid);
+        }
+
+        return targetXid;
+    }
+
+
+    public static void validateOnePhaseCommit(RmSpec rmSpec, @Nullable TransactionInfo info, Xid xid) {
+        notNullXid(rmSpec, xid);
+
+        final Xid targetXid;
+        final XaStates states;
+        final int targetFlags;
+
+        if (info == null) {
+            throw _Exceptions.rmNoTransaction(rmSpec, xid);
+        } else if ((targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
+            throw _Exceptions.xaNonCurrentTransaction(rmSpec, xid); // here use xid
+        } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(rmSpec, targetXid, states);
+        } else if (((targetFlags = info.nonNullOf(Option.XA_FLAGS)) & RmSession.TM_SUCCESS) == 0) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(rmSpec, targetXid, states);
+        } else if ((targetFlags & RmSession.TM_FAIL) != 0) {
+            throw _Exceptions.xaTransactionRollbackOnly(rmSpec, targetXid);
+        } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
+            throw _Exceptions.xaStatesDontSupportCommitCommand(rmSpec, targetXid, states);
+        } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
+            throw _Exceptions.xaTransactionRollbackOnly(rmSpec, targetXid);
+        }
+
     }
 
 

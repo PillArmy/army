@@ -412,112 +412,122 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
     /// @see #readIsolationAndClose(ResultSet)
     abstract Isolation readIsolation(String level);
 
-
-    final void handleInTransaction(final StringBuilder builder, final HandleMode mode) {
-        switch (mode) {
-            case ERROR_IF_EXISTS:
-                throw transactionExistsRejectStart(this.sessionName);
-            case COMMIT_IF_EXISTS:
-                builder.append(COMMIT)
-                        .append(_Constant.SPACE_SEMICOLON_SPACE);
-                break;
-            case ROLLBACK_IF_EXISTS:
-                builder.append(ROLLBACK)
-                        .append(_Constant.SPACE_SEMICOLON_SPACE);
-                break;
-            default:
-                throw _Exceptions.unexpectedEnum(mode);
-        }
+    final String handleInTransaction(final HandleMode mode) {
+        return switch (mode) {
+            case ERROR_IF_EXISTS -> throw transactionExistsRejectStart(this.sessionName);
+            case COMMIT_IF_EXISTS -> COMMIT;
+            case ROLLBACK_IF_EXISTS -> ROLLBACK;
+            default -> throw _Exceptions.unexpectedEnum(mode);
+        };
     }
 
 
-    final Isolation executeStartTransaction(final int stmtCount, final @Nullable Isolation isolation,
-                                            final String multiStmtSql) throws DataAccessException {
-        return executeStartTransaction(stmtCount, isolation, multiStmtSql, null);
-    }
-
-    final Isolation executeStartTransaction(final int stmtCount, final @Nullable Isolation isolation,
-                                            final String multiStmtSql,
-                                            final @Nullable Function<Object, Integer> codeFunc) throws DataAccessException {
+    final Isolation executeStartTransactionWithMultiStmt(final int stmtCount, final @Nullable Isolation isolation,
+                                                         final String multiStmtSql, final @Nullable RmOperation operation,
+                                                         final @Nullable BiFunction<RmOperation, SQLException, Integer> codeFunc) {
 
         printSqlIfNeed(this.factory, this.sessionName, getLogger(), multiStmtSql);
 
         try (final Statement statement = this.conn.createStatement()) {
             Isolation sessionIsolation = null;
             int batchSize = 0;
-            if (this.factory.useMultiStmt) {
-                if (statement.execute(multiStmtSql)) {
-                    sessionIsolation = readIsolationAndClose(statement.getResultSet());
-                } else if (statement.getUpdateCount() == -1) {
-                    throw multiStatementLessThanExpected(0, stmtCount); // no result
-                }
-                batchSize++;
-                while (true) {
-                    if (statement.getMoreResults()) {
-                        assert sessionIsolation == null;
-                        sessionIsolation = readIsolationAndClose(statement.getResultSet());
-                    } else if (statement.getUpdateCount() == -1) {
-                        break;
-                    }
-                    batchSize++;
-                }
-            } else if (isolation == null) {
-                int start = 0;
-                String sql;
 
-                for (int semicolon; (semicolon = multiStmtSql.indexOf(_Constant.SEMICOLON, start)) > 0; start = semicolon + 1) {
-                    sql = multiStmtSql.substring(start, semicolon).trim();
-                    batchSize++;
-                    if (sql.startsWith("SELECT ") || sql.startsWith("SHOW ")) {
-                        assert sessionIsolation == null;
-                        sessionIsolation = readIsolationAndClose(statement.executeQuery(sql));
-                    } else {
-                        statement.executeUpdate(sql);
-                    }
-                }
-                statement.executeUpdate(multiStmtSql.substring(start));
-                batchSize++;
-                assert sessionIsolation != null;
-            } else {
-                int start = 0;
-                for (int semicolon; (semicolon = multiStmtSql.indexOf(_Constant.SEMICOLON, start)) > 0; start = semicolon + 1) {
-                    statement.addBatch(multiStmtSql.substring(start, semicolon));
-                    batchSize++;
-                }
-                statement.addBatch(multiStmtSql.substring(start));
-                batchSize++;
-                statement.executeBatch();
+            if (statement.execute(multiStmtSql)) {
+                sessionIsolation = readIsolationAndClose(statement.getResultSet());
+            } else if (statement.getUpdateCount() == -1) {
+                throw multiStatementLessThanExpected(0, stmtCount); // no result
             }
 
-            assert batchSize == stmtCount;
+            batchSize++;
+
+            for (; ; batchSize++) {
+                if (statement.getMoreResults()) {
+                    _Assert.isTrue(sessionIsolation == null, "");
+                    sessionIsolation = readIsolationAndClose(statement.getResultSet());
+                } else if (statement.getUpdateCount() == -1) {
+                    break;
+                }
+
+            } // loop
+
+            _Assert.isTrue(batchSize == stmtCount, "");
 
             final Isolation finalIsolation;
             if (isolation == null) {
-                assert sessionIsolation != null;
+                Objects.requireNonNull(sessionIsolation);
                 finalIsolation = sessionIsolation;
             } else {
                 finalIsolation = isolation;
             }
             return finalIsolation;
-        } catch (Exception e) {
-            if (codeFunc != null && e instanceof SQLException sqlError) {
-                throw handleRmException(sqlError, multiStmtSql, codeFunc);
+        } catch (SQLException e) {
+            if (operation != null && codeFunc != null) {
+                throw handleRmException(e, operation, codeFunc);
+            } else {
+                throw handleException(e);
             }
-            throw handleException(e);
         }
 
     }
 
 
-    /// @see #executeStartTransaction(int, Isolation, String)
+    final Isolation executeStartTransactionWithBatchStmt(final List<String> stmtList, String sqlLog,
+                                                         final @Nullable Isolation isolation, final @Nullable RmOperation operation,
+                                                         final @Nullable BiFunction<RmOperation, SQLException, Integer> codeFunc) {
+
+        printSqlIfNeed(this.factory, this.sessionName, getLogger(), sqlLog);
+
+        try (final Statement statement = this.conn.createStatement()) {
+            Isolation sessionIsolation = null;
+
+            for (String stmt : stmtList) {
+
+                if (statement.execute(stmt)) {
+                    sessionIsolation = readIsolationAndClose(statement.getResultSet());
+                } else if (statement.getUpdateCount() == -1) {
+                    throw multiStatementLessThanExpected(0, 1); // no result
+                }
+
+                for (; ; ) {
+                    if (statement.getMoreResults()) {
+                        _Assert.isTrue(sessionIsolation == null, "");
+                        sessionIsolation = readIsolationAndClose(statement.getResultSet());
+                    } else if (statement.getUpdateCount() == -1) {
+                        break;
+                    }
+
+                } // inner loop
+
+            } // top loop
+
+            final Isolation finalIsolation;
+            if (isolation == null) {
+                Objects.requireNonNull(sessionIsolation);
+                finalIsolation = sessionIsolation;
+            } else {
+                finalIsolation = isolation;
+            }
+            return finalIsolation;
+        } catch (SQLException e) {
+            if (operation != null && codeFunc != null) {
+                throw handleRmException(e, operation, codeFunc);
+            } else {
+                throw handleException(e);
+            }
+        }
+
+    }
+
+
     final Isolation readIsolationAndClose(final ResultSet rs) throws SQLException {
         try (ResultSet resultSet = rs) {
             if (!resultSet.next()) {
                 throw driverError();
             }
-            return readIsolation(resultSet.getString(1));
+            return this.mappingHandler.nameToIsolation(resultSet.getString(1));
         }
     }
+
 
     /// @throws DataAccessException throw when chain is true and {@link #obtainTransaction()} is null.
     final boolean transactionChain(final Function<Option<?>, ?> optionFunc, final StringBuilder builder)
@@ -820,13 +830,7 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
 
             return statement.executeUpdate(sql);
         } catch (SQLException e) {
-            final Integer xaCode;
-            xaCode = codeFunc.apply(operation, e);
-
-            final String m;
-            m = String.format("rm[%s] %s failed, xaCode[%s] sqlState[%s], errorCode[%d], message :\n%s",
-                    this, operation, xaCode, e.getSQLState(), e.getErrorCode(), e.getMessage());
-            throw new RmException(m, e, xaCode);
+            throw handleRmException(e, operation, codeFunc);
         }
 
     }
@@ -1769,6 +1773,18 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         }
     }
 
+    /// @see #executeRmStatement(String, Logger, RmOperation, BiFunction)
+    /// @see #executeStartTransactionWithMultiStmt(int, Isolation, String, RmOperation, BiFunction)
+    private RmException handleRmException(final SQLException e, RmOperation operation,
+                                          BiFunction<RmOperation, SQLException, Integer> codeFunc) {
+        final Integer xaCode;
+        xaCode = codeFunc.apply(operation, e);
+
+        final String m;
+        m = String.format("rm[%s] %s failed, xaCode[%s] sqlState[%s], errorCode[%d], message :\n%s",
+                this, operation.name(), xaCode, e.getSQLState(), e.getErrorCode(), e.getMessage());
+        return new RmException(m, e, xaCode);
+    }
 
 
     /*################################## blow static method ##################################*/
@@ -3597,7 +3613,8 @@ abstract class JdbcExecutor extends JdbcExecutorSupport implements SyncExecutor 
         START,
         END,
         PREPARE,
-        COMMIT,
+        ONE_PHASE_COMMIT,
+        PREPARED_COMMIT,
         ROLLBACK,
         FORGET
     }

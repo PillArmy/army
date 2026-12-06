@@ -32,10 +32,7 @@ import io.army.session.StreamOption;
 import io.army.sqltype.DataType;
 import io.army.sqltype.MySQLType;
 import io.army.transaction.*;
-import io.army.util.HexUtils;
-import io.army.util.NumberUtils;
-import io.army.util._Exceptions;
-import io.army.util._StringUtils;
+import io.army.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,6 +42,8 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.*;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
@@ -335,7 +334,17 @@ abstract class MySQLExecutor extends JdbcExecutor {
         return isolation;
     }
 
+    @Override
+    public final boolean hasMultiTransaction() {
+        // MySQL does not support multi transaction.
+        return false;
+    }
 
+    @Override
+    public final boolean supportsBranchInterleaving() {
+        // MySQL does not support multi transaction.
+        return false;
+    }
 
     /*-------------------below private static  -------------------*/
 
@@ -357,36 +366,32 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public TransactionInfo startTransaction(final TransactionOption option, final HandleMode mode, Function<Option<?>, ?> sessionFunc) {
 
-            final StringBuilder builder = new StringBuilder(168);
 
-            int stmtCount = 0;
-            if (inTransaction(Option.EMPTY_FUNC)) {
-                handleInTransaction(builder, mode);
-                stmtCount++;
+            final List<String> stmtList = new ArrayList<>(4);
+
+            final TransactionInfo info = this.transactionInfo;
+            if (info != null) {
+                stmtList.add(handleInTransaction(mode));
             }
-
 
             final Isolation isolation;
             isolation = option.isolation();
 
             final ServerMeta serverMeta;
             if (isolation != null) {
-                builder.append("SET TRANSACTION ISOLATION LEVEL ");
-                standardIsolation(isolation, builder);
-                stmtCount++;
-
-                builder.append(_Constant.SPACE_SEMICOLON_SPACE);
+                stmtList.add("SET TRANSACTION ISOLATION LEVEL " + this.mappingHandler.isolationToName(isolation));
             } else if ((serverMeta = this.factory.serverMeta).meetsMinimum(8, 0, 3)
                     || (serverMeta.meetsMinimum(5, 7, 20) && !serverMeta.meetsMinimum(8, 0, 0))) {
-                builder.append("SET @@transaction_isolation = @@SESSION.transaction_isolation ; "); // here,must guarantee isolation is session isolation , must tail space
-                builder.append("SELECT @@SESSION.transaction_isolation AS txIsolationLevel ; ");
-                stmtCount += 2;
+                stmtList.add("SET @@transaction_isolation = @@SESSION.transaction_isolation");
+                // here,must guarantee isolation is session isolation , must tail space
+                stmtList.add("SELECT @@SESSION.transaction_isolation AS txIsolationLevel");
             } else {
-                builder.append("SET @@tx_isolation = @@SESSION.tx_isolation ; "); // here,must guarantee isolation is session isolation , must tail space
-                builder.append("SELECT @@SESSION.tx_isolation AS txIsolationLevel ; ");
-                stmtCount += 2;
+                stmtList.add("SET @@tx_isolation = @@SESSION.tx_isolation"); // here,must guarantee isolation is session isolation , must tail space
+                stmtList.add("SELECT @@SESSION.tx_isolation AS txIsolationLevel");
             }
 
+
+            final StringBuilder builder = new StringBuilder(168);
             builder.append(START_TRANSACTION_SPACE);
             final boolean readOnly = option.isReadOnly();
             if (readOnly) {
@@ -403,11 +408,18 @@ abstract class MySQLExecutor extends JdbcExecutor {
                         .append("WITH CONSISTENT SNAPSHOT");
             }
 
-            stmtCount++;
+            stmtList.add(builder.toString());
+
+            clearBuilderAndBuildMutiStmt(stmtList, builder);
 
             // execute start transaction statements
             final Isolation finalIsolation;
-            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString());
+            if (this.factory.useMultiStmt) {
+                finalIsolation = executeStartTransactionWithMultiStmt(stmtList.size(), isolation, builder.toString(), null, null);
+            } else {
+                finalIsolation = executeStartTransactionWithBatchStmt(stmtList, builder.toString(), isolation, null, null);
+            }
+
 
             final TransactionInfo.InfoBuilder infoBuilder;
             infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
@@ -416,9 +428,15 @@ abstract class MySQLExecutor extends JdbcExecutor {
                 infoBuilder.option(WITH_CONSISTENT_SNAPSHOT, consistentSnapshot);
             }
 
-            final TransactionInfo info;
-            this.transactionInfo = info = infoBuilder.build();
-            return info;
+            final TransactionInfo newInfo;
+            newInfo = infoBuilder.build();
+
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
+
+            this.transactionInfo = newInfo;
+            return newInfo;
         }
 
         /// @see <a href="https://dev.mysql.com/doc/refman/8.0/en/commit.html">COMMIT Statement</a>
@@ -487,6 +505,10 @@ abstract class MySQLExecutor extends JdbcExecutor {
             } else {
                 newInfo = null;
             }
+
+            if (this.transactionInfo != currentInfo) {
+                throw _Exceptions.concurrentModification(this);
+            }
             this.transactionInfo = newInfo;
             return newInfo;
         }
@@ -497,8 +519,17 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
     private static class RmExecutor extends MySQLExecutor implements SyncRmExecutor {
 
-        private static final Map<Object, Integer> XA_ERROR_CODE_MAP = Map.of();
-
+        private static final Map<Object, Integer> XA_ERROR_CODE_MAP = Map.of(
+                1397, RmException.XAER_NOTA,
+                1398, RmException.XAER_INVAL,
+                1399, RmException.XAER_RMFAIL,
+                1400, RmException.XAER_OUTSIDE,
+                1401, RmException.XAER_RMERR,
+                1402, RmException.XA_RBROLLBACK,
+                1440, RmException.XAER_DUPID,
+                1613, RmException.XA_RBTIMEOUT,
+                1614, RmException.XA_RBDEADLOCK
+        );
         private TransactionInfo transactionInfo;
 
         private RmExecutor(JdbcExecutorFactory factory, Connection conn, String sessionName) {
@@ -512,108 +543,29 @@ abstract class MySQLExecutor extends JdbcExecutor {
         public final TransactionInfo start(final Xid xid, final int flags, final TransactionOption option, Function<Option<?>, ?> sessionFunc)
                 throws RmException {
 
-            if (!_StringUtils.hasText(xid.getGtrid())) {
-                throw _Exceptions.xaGtridNoText();
-            } else if (flags != RmSession.TM_NO_FLAGS
-                    && flags != RmSession.TM_JOIN
-                    && flags != RmSession.TM_RESUME) {
-                throw _Exceptions.xaInvalidFlag(flags, "start");
-            } else if ((flags & (~startSupportFlags())) != 0) {
-                throw _Exceptions.xaInvalidFlag(flags, "start");
-            }
-
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            final TransactionInfo newInfo;
-            if (info == null) {
-                if (flags != RmSession.TM_NO_FLAGS) {
-                    throw _Exceptions.xaInvalidFlag(flags, "start");
+            final TransactionInfo resultInfo;
+            if (flags == RmSession.TM_NO_FLAGS) {
+                if (info != null) {
+                    throw _Exceptions.xaBusyOnOtherTransaction(this, xid);
                 }
-                newInfo = startNewBranch(xid, flags, option);
+                resultInfo = startNewBranch(xid, flags, option);
+            } else if (flags == RmSession.TM_JOIN) {
+                resultInfo = RmUtils.simpleHandleXaJoin(this, info, xid);
             } else {
-                final XaStates states;
-                final Xid infoXid;
-                final int lastFlags;
-
-                states = info.nonNullOf(Option.XA_STATES);
-                infoXid = info.nonNullOf(Option.XID);
-                lastFlags = info.nonNullOf(Option.XA_FLAGS);
-
-                if (states == XaStates.ACTIVE) {
-                    throw _Exceptions.xaBusyOnOtherTransaction();
-                } else if (states == XaStates.IDLE
-                        && flags == RmSession.TM_JOIN
-                        && infoXid.equals(xid)
-                        && (lastFlags & (RmSession.TM_SUSPEND | RmSession.TM_FAIL)) == 0) {
-                    final StringBuilder builder = new StringBuilder(140);
-                    builder.append("XA START");
-                    xidToString(infoXid, builder);
-                    builder.append(" JOIN");
-                    executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
-                    newInfo = TransactionInfo.forXaStartJoin(flags, info);
-                } else if (states == XaStates.IDLE
-                        && flags == RmSession.TM_RESUME
-                        && infoXid.equals(xid)
-                        && (lastFlags & RmSession.TM_SUSPEND) != 0) {
-                    final StringBuilder builder = new StringBuilder(140);
-                    builder.append("XA START");
-                    xidToString(infoXid, builder);
-                    builder.append(" RESUME");
-                    executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
-                    newInfo = TransactionInfo.forXaResume(info);
-                } else {
-                    throw _Exceptions.xaInvalidFlag(flags, "start");
-                }
+                throw _Exceptions.xaInvalidFlag(this, flags, "start");
             }
 
-            this.transactionInfo = newInfo;
-            return newInfo;
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
+
+            this.transactionInfo = resultInfo;
+            return resultInfo;
         }
 
-        private TransactionInfo startNewBranch(final Xid xid, final int flags, final TransactionOption option) {
-            final StringBuilder builder = new StringBuilder(140);
-            final Isolation isolation;
-            isolation = option.isolation();
-
-            int stmtCount = 0;
-            final String setTransactionSpace = "SET TRANSACTION ";
-            if (isolation == null) {
-                builder.append("SET @@transaction_isolation =  @@SESSION.transaction_isolation ; ") // here,must guarantee isolation is session isolation
-                        .append("SELECT @@SESSION.transaction_isolation AS txIsolationLevel ; ")
-                        .append(setTransactionSpace);
-                stmtCount += 2;
-            } else {
-                builder.append(setTransactionSpace)
-                        .append("ISOLATION LEVEL ");
-                standardIsolation(isolation, builder);
-                builder.append(_Constant.SPACE_COMMA_SPACE);
-            }
-
-            final boolean readOnly;
-            readOnly = option.isReadOnly();
-
-            if (readOnly) {
-                builder.append(READ_ONLY);
-            } else {
-                builder.append(READ_WRITE);
-            }
-            stmtCount++;
-
-            builder.append(_Constant.SPACE_SEMICOLON_SPACE)
-                    .append("XA START");
-            xidToString(xid, builder);
-            stmtCount++;
-
-            final Isolation finalIsolation;
-            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString(), XA_ERROR_CODE_MAP::get);
-
-            final TransactionInfo.InfoBuilder infoBuilder;
-            infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
-            infoBuilder.option(xid, flags, XaStates.ACTIVE, option);
-
-            return infoBuilder.build();
-        }
 
         /// the conversion process of xid is same with MySQL Connector/J .
         ///
@@ -621,37 +573,37 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final TransactionInfo end(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            if (flags != RmSession.TM_SUCCESS
-                    && flags != RmSession.TM_FAIL
-                    && flags != RmSession.TM_SUSPEND) {
-                throw _Exceptions.xaInvalidFlag(flags, "end");
-            } else if (((~endSupportFlags()) & flags) != 0) {
-                throw _Exceptions.xaInvalidFlag(flags, "end");
-            }
+            RmUtils.notNullXid(this, xid);
+            RmUtils.validateEndFlag(this, flags);
 
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            final Xid infoXid;
+            final Xid targetXid;
             final XaStates states;
 
-            if (info == null || (infoXid = info.valueOf(Option.XID)) == null || !infoXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
+
+            if (info == null || (targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
+                throw _Exceptions.xaNonCurrentTransaction(this, xid); // here use xid
             } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states);
+                throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states);
+            } else if ((flags & RmSession.TM_SUSPEND) != 0) {
+                throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states);
             }
 
             final StringBuilder builder = new StringBuilder(140);
             builder.append("XA END");
-            xidToString(infoXid, builder);
-            if ((flags & RmSession.TM_SUSPEND) != 0) {
-                builder.append(" SUSPEND");
-            }
+            xidToString(targetXid, builder);
 
-            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+            executeRmStatement(builder.toString(), LOG, RmOperation.END, this::mapXaCode);
 
             final TransactionInfo newInfo;
             newInfo = TransactionInfo.forXaEnd(flags, info);
+
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
+
             this.transactionInfo = newInfo;
             return newInfo;
         }
@@ -661,26 +613,13 @@ abstract class MySQLExecutor extends JdbcExecutor {
         /// @see <a href="https://dev.mysql.com/doc/refman/8.0/en/xa-statements.html">XA Transaction SQL Statements</a>
         @Override
         public final int prepare(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
+            RmUtils.notNullXid(this, xid);
 
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            final Xid infoXid;
-            final XaStates states;
-            final int lastFlags;
-
-            if (info == null || (infoXid = info.valueOf(Option.XID)) == null || !infoXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
-            } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, states);
-            } else if ((lastFlags = info.nonNullOf(Option.XA_FLAGS)) != RmSession.TM_SUCCESS) {
-                if ((lastFlags & RmSession.TM_SUSPEND) != 0) {
-                    throw _Exceptions.xaStatesDontSupportPrepareCommand(infoXid, states);
-                }
-                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-            } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
-                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-            }
+            final Xid targetXid;
+            targetXid = RmUtils.validatePrepare(this, info, xid);
 
             final StringBuilder builder = new StringBuilder(140);
 
@@ -691,12 +630,16 @@ abstract class MySQLExecutor extends JdbcExecutor {
             } else {
                 builder.append("XA PREPARE");
             }
-            xidToString(infoXid, builder);
+            xidToString(targetXid, builder);
             if (readOnly) {
                 builder.append(" ONE PHASE");
             }
 
-            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+            executeRmStatement(builder.toString(), LOG, RmOperation.PREPARE, this::mapXaCode);
+
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
 
             this.transactionInfo = null; // clear current transaction info
             return readOnly ? RmSession.XA_RDONLY : RmSession.XA_OK;
@@ -708,41 +651,36 @@ abstract class MySQLExecutor extends JdbcExecutor {
         @Override
         public final void commit(final Xid xid, final int flags, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) {
 
-            if (flags != RmSession.TM_NO_FLAGS && flags != RmSession.TM_ONE_PHASE) {
-                throw _Exceptions.xaInvalidFlag(flags, "commit");
-            } else if (((~commitSupportFlags()) & flags) != 0) {
-                throw _Exceptions.xaInvalidFlag(flags, "commit");
-            }
+            RmUtils.validateCommitFlag(this, flags);
+
+            final TransactionInfo info = this.transactionInfo;
+            final boolean onePhase = (flags & RmSession.TM_ONE_PHASE) != 0;
 
             final StringBuilder builder = new StringBuilder(140);
+
             builder.append("XA COMMIT");
+            xidToString(xid, builder);
 
-            final TransactionInfo info;
-            final Xid infoXid;
-
-            if ((flags & RmSession.TM_ONE_PHASE) == 0) { // two phase commit
-                xidToString(xid, builder);
-            } else if ((info = this.transactionInfo) == null
-                    || (infoXid = info.valueOf(Option.XID)) == null
-                    || !infoXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(xid); // here use xid
-            } else if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-            } else if (info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUCCESS) {
-                if ((info.nonNullOf(Option.XA_FLAGS) & RmSession.TM_SUSPEND) != 0) {
-                    throw _Exceptions.xaStatesDontSupportCommitCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-                }
-                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-            } else if (Boolean.TRUE.equals(info.valueOf(Option.ROLLBACK_ONLY))) {
-                throw _Exceptions.xaTransactionRollbackOnly(infoXid);
-            } else {
-                xidToString(infoXid, builder);
+            if (onePhase) { // two phase commit
+                RmUtils.validateOnePhaseCommit(this, info, xid);
                 builder.append(" ONE PHASE");
+            } else if (info != null && xid.equals(info.nonNullOf(Option.XID))) {
+                throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, info.nonNullOf(Option.XA_STATES));
             }
 
-            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+            final RmOperation operation;
+            if (onePhase) {
+                operation = RmOperation.ONE_PHASE_COMMIT;
+            } else {
+                operation = RmOperation.PREPARED_COMMIT;
+            }
 
-            if ((flags & RmSession.TM_ONE_PHASE) != 0) {
+            executeRmStatement(builder.toString(), LOG, operation, this::mapXaCode);
+
+            if (onePhase) {
+                if (this.transactionInfo != info) {
+                    throw _Exceptions.concurrentModification(this);
+                }
                 this.transactionInfo = null; // clear for one phase
             }
 
@@ -780,9 +718,12 @@ abstract class MySQLExecutor extends JdbcExecutor {
             builder.append("XA ROLLBACK");
             xidToString(actualXid, builder);
 
-            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+            executeRmStatement(builder.toString(), LOG, RmOperation.ROLLBACK, this::mapXaCode);
 
             if (onePhaseRollback) {
+                if (this.transactionInfo != info) {
+                    throw _Exceptions.concurrentModification(this);
+                }
                 this.transactionInfo = null; // clear for one phase rollback
             }
 
@@ -814,12 +755,12 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
         @Override
         public final int startSupportFlags() {
-            return (RmSession.TM_JOIN | RmSession.TM_RESUME);
+            return RmSession.TM_JOIN;
         }
 
         @Override
         public final int endSupportFlags() {
-            return (RmSession.TM_SUCCESS | RmSession.TM_SUSPEND | RmSession.TM_FAIL);
+            return RmSession.TM_SUCCESS | RmSession.TM_FAIL;
         }
 
         @Override
@@ -829,7 +770,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
         @Override
         public final int recoverSupportFlags() {
-            return (RmSession.TM_START_RSCAN | RmSession.TM_END_RSCAN | RmSession.TM_NO_FLAGS);
+            return RmSession.TM_START_RSCAN | RmSession.TM_END_RSCAN;
         }
 
         @Override
@@ -843,12 +784,85 @@ abstract class MySQLExecutor extends JdbcExecutor {
             }
         }
 
+        @Override
+        public final boolean isRollbackOnly(Xid xid) {
+            final TransactionInfo info = this.transactionInfo;
+            return info != null && info.isRollbackOnly();
+        }
+
         @Nullable
         @Override
         TransactionInfo obtainTransaction() {
             return this.transactionInfo;
         }
 
+
+        /// @see #start(Xid, int, TransactionOption, Function)
+        /// @see <a href="https://dev.mysql.com/doc/refman/8.0/en/xa-statements.html">XA Transaction SQL Statements</a>
+        private TransactionInfo startNewBranch(final Xid xid, final int flags, final TransactionOption option) {
+            final StringBuilder builder = new StringBuilder(140);
+            final Isolation isolation;
+            isolation = option.isolation();
+            final boolean readOnly;
+            readOnly = option.isReadOnly();
+
+            final List<String> stmtList = new ArrayList<>(4);
+
+            final String setTransactionSpace = "SET TRANSACTION ", accessMode;
+
+            if (readOnly) {
+                accessMode = READ_ONLY;
+            } else {
+                accessMode = READ_WRITE;
+            }
+
+            if (isolation == null) {
+                stmtList.add("SET @@transaction_isolation =  @@SESSION.transaction_isolation");// here,must guarantee isolation is session isolation
+                stmtList.add("SELECT @@SESSION.transaction_isolation AS txIsolationLevel");
+                stmtList.add(setTransactionSpace + accessMode);
+            } else {
+                builder.setLength(0); // clear builder
+
+                builder.append(setTransactionSpace)
+                        .append("ISOLATION LEVEL ")
+                        .append(this.mappingHandler.isolationToName(isolation))
+                        .append(_Constant.SPACE_COMMA_SPACE)
+                        .append(accessMode);
+
+                stmtList.add(builder.toString());
+            }
+
+            builder.setLength(0); // clear builder
+
+            builder.append("XA START");
+            xidToString(xid, builder);
+            stmtList.add(builder.toString());
+
+            clearBuilderAndBuildMutiStmt(stmtList, builder);
+
+            final Isolation finalIsolation;
+            if (this.factory.useMultiStmt) {
+                finalIsolation = executeStartTransactionWithMultiStmt(stmtList.size(), isolation, builder.toString(), RmOperation.START, this::mapXaCode);
+            } else {
+                finalIsolation = executeStartTransactionWithBatchStmt(stmtList, builder.toString(), isolation, RmOperation.START, this::mapXaCode);
+            }
+
+            final TransactionInfo.InfoBuilder infoBuilder;
+            infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
+            infoBuilder.option(xid, flags, XaStates.ACTIVE, option);
+
+            return infoBuilder.build();
+        }
+
+
+        /// @see #startNewBranch(Xid, int, TransactionOption)
+        /// @see #end(Xid, int, Function, Function)
+        /// @see #prepare(Xid, Function, Function)
+        /// @see #commit(Xid, int, Function, Function)
+        /// @see #rollback(Xid, Function, Function)
+        private int mapXaCode(RmOperation operation, SQLException e) {
+            return XA_ERROR_CODE_MAP.getOrDefault(e.getErrorCode(), RmException.XAER_RMFAIL);
+        }
 
         private void xidToString(final Xid xid, final StringBuilder builder) {
             final String gtrid, bqual;

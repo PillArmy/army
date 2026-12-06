@@ -49,12 +49,7 @@ public enum XaStates {
     /// 
     /// This states support one-phase commit.
     /// 
-    IDLE,
-
-    /// 
-    /// This instance representing XA transaction PREPARED after {@code RmSession#prepare(Xid, Function)} method.
-    /// 
-    PREPARED;
+    IDLE;
 
 
     @Override

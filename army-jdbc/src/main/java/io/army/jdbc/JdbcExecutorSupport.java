@@ -19,6 +19,7 @@ package io.army.jdbc;
 import io.army.ArmyException;
 import io.army.criteria.CriteriaException;
 import io.army.criteria.Selection;
+import io.army.dialect._Constant;
 import io.army.executor.DataAccessException;
 import io.army.executor.DriverException;
 import io.army.executor.ExecutorSupport;
@@ -103,6 +104,20 @@ abstract class JdbcExecutorSupport extends ExecutorSupport {
             builder.append("READ UNCOMMITTED");
         } else {
             throw _Exceptions.unknownIsolation(isolation);
+        }
+
+    }
+
+    static void clearBuilderAndBuildMutiStmt(List<String> stmtList, StringBuilder builder) {
+        builder.setLength(0); // clear builder
+
+        int stmtCount = 0;
+        for (String stmt : stmtList) {
+            if (stmtCount > 0) {
+                builder.append(_Constant.SPACE_SEMICOLON_SPACE);
+            }
+            builder.append(stmt);
+            stmtCount++;
         }
 
     }

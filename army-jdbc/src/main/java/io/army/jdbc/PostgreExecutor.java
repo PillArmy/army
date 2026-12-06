@@ -96,6 +96,17 @@ abstract class PostgreExecutor extends JdbcExecutor {
         super(factory, conn, sessionName);
     }
 
+    @Override
+    public final boolean hasMultiTransaction() {
+        // postgre does not support multi transaction
+        return false;
+    }
+
+    @Override
+    public final boolean supportsBranchInterleaving() {
+        // postgre does not support multi transaction
+        return false;
+    }
 
     /// @see <a href="https://www.postgresql.org/docs/current/sql-set-transaction.html">SET TRANSACTION</a>
     /// @see <a href="https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-TRANSACTION-ISOLATION">transaction_isolation</a>
@@ -591,9 +602,10 @@ abstract class PostgreExecutor extends JdbcExecutor {
         public TransactionInfo startTransaction(final TransactionOption option, final HandleMode mode, Function<Option<?>, ?> sessionFunc) {
             final StringBuilder builder = new StringBuilder(168);
 
+            final TransactionInfo info = this.transactionInfo;
             int stmtCount = 0;
-            if (this.transactionInfo != null) {
-                handleInTransaction(builder, mode);
+            if (info != null) {
+                builder.append(handleInTransaction(mode));
                 stmtCount++;
             }
 
@@ -628,7 +640,8 @@ abstract class PostgreExecutor extends JdbcExecutor {
 
             // execute start transaction statements
             final Isolation finalIsolation;
-            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString());
+            finalIsolation = executeStartTransactionWithMultiStmt(stmtCount,
+                    isolation, builder.toString(), null, null);
 
             final TransactionInfo.InfoBuilder infoBuilder;
             infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
@@ -637,9 +650,13 @@ abstract class PostgreExecutor extends JdbcExecutor {
                 infoBuilder.option(DEFERRABLE, deferrable);
             }
 
-            final TransactionInfo info;
-            this.transactionInfo = info = infoBuilder.build();
-            return info;
+            final TransactionInfo newInfo;
+            newInfo = infoBuilder.build();
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
+            this.transactionInfo = newInfo;
+            return newInfo;
         }
 
 
@@ -712,6 +729,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             super(factory, conn, sessionName);
         }
 
+
         /// @see <a href="https://www.postgresql.org/docs/current/sql-start-transaction.html">START TRANSACTION Statement</a>
         /// @see <a href="https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-DEFAULT-TRANSACTION-ISOLATION">default_transaction_isolation</a>
         @Override
@@ -729,23 +747,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
                 resultInfo = startLocalTransaction(xid, flags, option);
 
             } else if (flags == RmSession.TM_JOIN) {
-                if (info == null) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                }
-
-                final int targetFlags = info.nonNullOf(Option.XA_FLAGS);
-                final XaStates states = info.nonNullOf(Option.XA_STATES);
-
-                if ((targetFlags & RmSpec.TM_FAIL) != 0) {
-                    throw _Exceptions.xaTransactionRollbackOnly(this, xid);
-                } else if ((targetFlags & RmSpec.TM_SUCCESS) == 0) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                } else if (states != XaStates.IDLE) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                }
-
-                resultInfo = TransactionInfo.forXaStartJoin(info);
-
+                resultInfo = RmUtils.simpleHandleXaJoin(this, info, xid);
             } else {
                 throw _Exceptions.xaInvalidFlag(this, flags, "start");
             }
@@ -804,30 +806,8 @@ abstract class PostgreExecutor extends JdbcExecutor {
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            if (info == null) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid);
-            }
-
-            final Xid targetXid = info.nonNullOf(Option.XID);
-            if (!xid.equals(targetXid)) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid);
-            }
-
-            final XaStates states;
-            final int targetFlags;
-
-            states = info.nonNullOf(Option.XA_STATES);
-            targetFlags = info.nonNullOf(Option.XA_FLAGS);
-
-            if (states != XaStates.IDLE) {
-                throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
-            } else if ((targetFlags & RmSession.TM_SUCCESS) == 0) {
-                throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
-            } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
-                throw _Exceptions.xaStatesDontSupportPrepareCommand(this, targetXid, states);
-            } else if ((targetFlags & RmSession.TM_FAIL) != 0) {
-                throw _Exceptions.xaTransactionRollbackOnly(this, targetXid);
-            }
+            final Xid targetXid;
+            targetXid = RmUtils.validatePrepare(this, info, xid);
 
             final StringBuilder builder = new StringBuilder(140);
 
@@ -865,31 +845,28 @@ abstract class PostgreExecutor extends JdbcExecutor {
             final StringBuilder builder = new StringBuilder(140);
 
             final TransactionInfo info = this.transactionInfo;
-            final Xid targetXid;
-            final int targetFlags;
-            final XaStates states;
+            final boolean onePhase = (flags & RmSession.TM_ONE_PHASE) != 0;
 
-            if ((flags & RmSession.TM_ONE_PHASE) == 0) { // two phase commit
-                if (info != null && xid.equals(info.nonNullOf(Option.XID))) {
-                    throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, info.nonNullOf(Option.XA_STATES));
-                }
+            if (onePhase) { // two phase commit
+                RmUtils.validateOnePhaseCommit(this, info, xid);
+                builder.append(COMMIT);
+            } else if (info != null && xid.equals(info.nonNullOf(Option.XID))) {
+                throw _Exceptions.xaStatesDontSupportCommitCommand(this, xid, info.nonNullOf(Option.XA_STATES));
+            } else {
                 builder.append("COMMIT PREPARED");
                 xidToString(xid, builder);
-            } else if ((targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid); // here use xid
-            } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.IDLE) {
-                throw _Exceptions.xaStatesDontSupportCommitCommand(this, targetXid, states);
-            } else if (((targetFlags = info.nonNullOf(Option.XA_FLAGS)) & RmSession.TM_SUCCESS) == 0) {
-                throw _Exceptions.xaStatesDontSupportCommitCommand(this, targetXid, states);
-            } else if ((targetFlags & RmSession.TM_FAIL) != 0) {
-                throw _Exceptions.xaTransactionRollbackOnly(this, targetXid);
-            } else {
-                builder.append(COMMIT);
             }
 
-            executeRmStatement(builder.toString(), LOG, RmOperation.COMMIT, this::mapXaCode);
+            final RmOperation operation;
+            if (onePhase) {
+                operation = RmOperation.ONE_PHASE_COMMIT;
+            } else {
+                operation = RmOperation.PREPARED_COMMIT;
+            }
 
-            if ((flags & RmSession.TM_ONE_PHASE) == 0) { // two phase commit
+            executeRmStatement(builder.toString(), LOG, operation, this::mapXaCode);
+
+            if (!onePhase) { // two phase commit
                 return;
             }
 
@@ -908,22 +885,21 @@ abstract class PostgreExecutor extends JdbcExecutor {
         /// @see <a href="https://www.postgresql.org/docs/current/sql-rollback.html">ROLLBACK</a>
         @Override
         public final void rollback(final Xid xid, Function<Option<?>, ?> optionFunc, Function<Option<?>, ?> sessionFunc) throws RmException {
+            RmUtils.notNullXid(this, xid);
 
             final TransactionInfo info;
             info = this.transactionInfo;
 
             final StringBuilder builder = new StringBuilder(140);
 
-            final Xid infoXid;
+            final Xid targetXid;
             final boolean onePhaseRollback;
-            if (info != null && (infoXid = info.nonNullOf(Option.XID)).equals(xid)) {
+
+            if (info != null && (targetXid = info.nonNullOf(Option.XID)).equals(xid)) {
                 // rollback current transaction
-                if (info.nonNullOf(Option.XA_STATES) != XaStates.IDLE) {
-                    throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
-                }
-                if (info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_SUCCESS
-                        && info.nonNullOf(Option.XA_FLAGS) != RmSession.TM_FAIL) {
-                    throw _Exceptions.xaStatesDontSupportRollbackCommand(infoXid, info.nonNullOf(Option.XA_STATES));
+                final XaStates states = info.nonNullOf(Option.XA_STATES);
+                if (states != XaStates.IDLE) {
+                    throw _Exceptions.xaStatesDontSupportRollbackCommand(this, targetXid, states);
                 }
                 onePhaseRollback = true;
                 builder.append(ROLLBACK);
@@ -933,14 +909,19 @@ abstract class PostgreExecutor extends JdbcExecutor {
                 xidToString(xid, builder);
             }
 
-            executeSimpleStaticStatement(builder.toString(), LOG, XA_ERROR_CODE_MAP::get);
+            executeRmStatement(builder.toString(), LOG, RmOperation.ROLLBACK, this::mapXaCode);
 
-            if (onePhaseRollback) {
-                this.transactionInfo = null; // clear for one phase
-                if (this.factory.postgreFetchSizeAutoCommit) {
-                    handleAutoCommitAfterTransactionEndForPostgreFetchSize(); // handle for fetch size
-                }
+            if (!onePhaseRollback) {
+                return;
+            }
 
+            if (this.transactionInfo != info) {
+                throw _Exceptions.concurrentModification(this);
+            }
+
+            this.transactionInfo = null; // clear for one phase
+            if (this.factory.postgreFetchSizeAutoCommit) {
+                handleAutoCommitAfterTransactionEndForPostgreFetchSize(); // handle for fetch size
             }
 
         }
@@ -1006,6 +987,14 @@ abstract class PostgreExecutor extends JdbcExecutor {
             }
         }
 
+        @Override
+        public final boolean isRollbackOnly(Xid xid) {
+            final TransactionInfo info = this.transactionInfo;
+            return info != null
+                    && info.nonNullOf(Option.XID).equals(xid)
+                    && info.isRollbackOnly();// postgre does not support multi transaction ;
+        }
+
         @Nullable
         @Override
         final TransactionInfo obtainTransaction() {
@@ -1044,7 +1033,8 @@ abstract class PostgreExecutor extends JdbcExecutor {
 
             // execute start transaction statements
             final Isolation finalIsolation;
-            finalIsolation = executeStartTransaction(stmtCount, isolation, builder.toString(), XA_ERROR_CODE_MAP::get);
+            finalIsolation = executeStartTransactionWithMultiStmt(stmtCount,
+                    isolation, builder.toString(), RmOperation.START, this::mapXaCode);
 
             final TransactionInfo.InfoBuilder infoBuilder;
             infoBuilder = TransactionInfo.builder(true, finalIsolation, readOnly);
@@ -1130,9 +1120,12 @@ abstract class PostgreExecutor extends JdbcExecutor {
 
 
         /// @see #prepare(Xid, Function, Function)
+        /// @see #commit(Xid, int, Function, Function)
+        /// @see #rollback(Xid, Function, Function)
         private int mapXaCode(RmOperation operation, SQLException e) {
             final int xaCode;
             switch (operation) {
+                case ONE_PHASE_COMMIT:
                 case PREPARE: {
                     if (isPostgreSQLIntegrityConstraintViolation(e)) {
                         xaCode = RmException.XA_RBINTEGRITY;
@@ -1141,8 +1134,29 @@ abstract class PostgreExecutor extends JdbcExecutor {
                     }
                 }
                 break;
-                case COMMIT:
                 case ROLLBACK:
+                case PREPARED_COMMIT: {
+                    final String sqlState;
+                    sqlState = e.getSQLState();
+
+                    switch (sqlState) {
+                        case "08001":
+                        case "08003":
+                        case "08004":
+                        case "08006":
+                        case "08007":
+                            xaCode = RmException.XAER_RMFAIL;
+                            break;
+                        case "42704":
+                            xaCode = RmException.XAER_NOTA;
+                            break;
+                        case null:
+                        default:
+                            xaCode = RmException.XAER_RMERR;
+                    } // switch
+
+                }
+                break;
                 default:
                     xaCode = RmException.XAER_RMERR;
             }
