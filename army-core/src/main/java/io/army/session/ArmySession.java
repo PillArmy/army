@@ -45,12 +45,18 @@ import io.army.stmt.GeneratedKeyStmt;
 import io.army.stmt.SingleSqlStmt;
 import io.army.stmt.Stmt;
 import io.army.stmt.TwoStmtQueryStmt;
-import io.army.transaction.*;
+import io.army.transaction.TransactionInfo;
 import io.army.type.ImmutableSpec;
-import io.army.util.*;
+import io.army.util.RowFunctions;
+import io.army.util._Collections;
+import io.army.util._Exceptions;
+import io.army.util._StringUtils;
 import org.slf4j.Logger;
 
-import java.util.*;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -522,142 +528,6 @@ abstract class ArmySession<F extends ArmySessionFactory> implements PackageSessi
 
     static <R> RowFunction<R> recordRowFunc(final Function<? super CurrentRecord, R> function) {
         return stmt -> function;
-    }
-
-    static void assertTransactionInfo(final @Nullable TransactionInfo info, final TransactionOption option) {
-        Objects.requireNonNull(info, "info");
-
-        _Assert.isTrue(info.inTransaction(), "info is not in transaction");
-
-        boolean match;
-
-        match = info.isReadOnly() == option.isReadOnly();
-        _Assert.isTrue(match, "info and option readOnly is not match");
-
-        final Isolation isolation = option.isolation();
-
-        match = isolation == null || isolation.equals(info.isolation());
-        _Assert.isTrue(match, "info and option isolation is not match");
-
-        match = (isolation == null) == info.nonNullOf(Option.DEFAULT_ISOLATION);
-        _Assert.isTrue(match, "info and option default isolation is not match");
-
-        match = Objects.equals(info.valueOf(Option.TIMEOUT_MILLIS), option.valueOf(Option.TIMEOUT_MILLIS));
-        _Assert.isTrue(match, "info and option timeout is not match");
-
-        match = Objects.equals(info.valueOf(Option.NAME), option.valueOf(Option.NAME));
-        _Assert.isTrue(match, "info and option name is not match");
-
-        match = Objects.equals(info.valueOf(Option.LABEL), option.valueOf(Option.LABEL));
-        _Assert.isTrue(match, "info and option label is not match");
-
-    }
-
-    static void assertXaStartTransaction(final Xid xid, final TransactionInfo info,
-                                         final int flags, final TransactionOption option) {
-        if (flags == RmSession.TM_NO_FLAGS) {
-            assertTransactionInfo(info, option);
-        }
-
-        // must validate in transaction
-        _Assert.isTrue(info.inTransaction(), "info is not in transaction");
-
-        boolean match;
-
-        match = xid.equals(info.valueOf(Option.XID));
-        _Assert.isTrue(match, "xid not equal to info.valueOf(Option.XID)");  // fail ,executor bug
-
-        match = info.valueOf(Option.XA_STATES) == XaStates.ACTIVE;
-        _Assert.isTrue(match, "info.valueOf(Option.XA_STATES) not equal to XaStates.ACTIVE");  // fail ,executor bug
-
-        match = info.nonNullOf(Option.XA_FLAGS) == flags;
-        _Assert.isTrue(match, "info.nonNullOf(Option.XA_FLAGS) not equal to flags");  // fail ,executor bug
-
-    }
-
-
-    static void assertXaResumeTransactionInfo(final TransactionInfo info, final TransactionInfo resumeInfo) {
-
-        int flag;
-
-        flag = info.nonNullOf(Option.XA_FLAGS);
-        _Assert.isTrue((flag & RmSpec.TM_SUSPEND) == 0, "info flags contains suspend");
-        _Assert.isTrue((flag & RmSpec.TM_RESUME) == 0, "info flags contains resume");
-
-        flag = resumeInfo.nonNullOf(Option.XA_FLAGS);
-        _Assert.isTrue((flag & RmSpec.TM_SUSPEND) != 0, "resumeInfo flags not contains suspend");
-
-        assertTransactionInfoCommon(info, resumeInfo);
-
-    }
-
-    static void assertXaJoinTransactionInfo(final TransactionInfo info, final TransactionInfo joinInfo) {
-
-        int flag;
-
-        flag = info.nonNullOf(Option.XA_FLAGS);
-        _Assert.isTrue((flag & RmSpec.TM_SUCCESS) == 0, "info flags contains success");
-        _Assert.isTrue((flag & RmSpec.TM_JOIN) == 0, "info flags contains join");
-
-        flag = joinInfo.nonNullOf(Option.XA_FLAGS);
-        _Assert.isTrue((flag & RmSpec.TM_SUCCESS) != 0, "joinInfo flags not contains success");
-
-        assertTransactionInfoCommon(info, joinInfo);
-    }
-
-
-    private static void assertTransactionInfoCommon(TransactionInfo newInfo, TransactionInfo oldInfo) {
-        boolean match;
-
-        match = newInfo.inTransaction() == oldInfo.inTransaction();
-        _Assert.isTrue(match, "newInfo and oldInfo inTransaction is not match");
-
-        match = newInfo.isReadOnly() == oldInfo.isReadOnly();
-        _Assert.isTrue(match, "newInfo and oldInfo readOnly is not match");
-
-        match = Objects.equals(newInfo.isolation(), oldInfo.isolation());
-        _Assert.isTrue(match, "newInfo and oldInfo default isolation is not match");
-
-        match = Objects.equals(newInfo.valueOf(Option.START_MILLIS), oldInfo.valueOf(Option.START_MILLIS));
-        _Assert.isTrue(match, "newInfo and oldInfo start millis is not match");
-
-        match = Objects.equals(newInfo.valueOf(Option.TIMEOUT_MILLIS), oldInfo.valueOf(Option.TIMEOUT_MILLIS));
-        _Assert.isTrue(match, "newInfo and oldInfo timeout is not match");
-
-        match = Objects.equals(newInfo.valueOf(Option.NAME), oldInfo.valueOf(Option.NAME));
-        _Assert.isTrue(match, "newInfo and oldInfo name is not match");
-
-        match = Objects.equals(newInfo.valueOf(Option.LABEL), oldInfo.valueOf(Option.LABEL));
-        _Assert.isTrue(match, "newInfo and oldInfo label is not match");
-
-
-        match = Objects.equals(newInfo.valueOf(Option.XID), oldInfo.valueOf(Option.XID));  // use infoXid ; fail ,executor bug
-        _Assert.isTrue(match, "newInfo and oldInfo xid is not match");
-
-    }
-
-
-    protected static void assertXaEndTransactionInfo(final TransactionInfo startInfo, int flags, final @Nullable TransactionInfo endInfo) {
-        Objects.requireNonNull(endInfo, "endInfo");
-
-        _Assert.isTrue(endInfo.inTransaction(), "endInfo is not in transaction");
-
-        boolean match;
-
-        match = (endInfo.nonNullOf(Option.XA_FLAGS) & flags) != 0;  // fail ,executor bug
-        _Assert.isTrue(match, "endInfo flags is not match");
-
-        if ((flags & RmSpec.TM_SUSPEND) != 0) {
-            match = endInfo.valueOf(Option.XA_STATES) == XaStates.SUSPENDED;  // fail ,executor bug
-            _Assert.isTrue(match, "endInfo state is not suspended");
-        } else {
-            match = endInfo.valueOf(Option.XA_STATES) == XaStates.IDLE;  // fail ,executor bug
-            _Assert.isTrue(match, "endInfo state is not idle");
-        }
-
-
-        assertTransactionInfoCommon(endInfo, startInfo);
-
     }
 
 

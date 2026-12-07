@@ -23,6 +23,9 @@ import io.army.lang.Nullable;
 import io.army.option.Option;
 import io.army.session.RmSession;
 import io.army.session.Session;
+import io.army.util._Assert;
+
+import java.util.Objects;
 
 /// This interface representing the transaction info of session.
 /// The developer of {@link StmtExecutor} can create the instance of this interface by following :
@@ -32,6 +35,7 @@ import io.army.session.Session;
 /// 
 /// @since 0.6.0
 public interface TransactionInfo extends TransactionSpec {
+
 
 
     /// {@link io.army.session.Session}'s transaction isolation level.
@@ -102,7 +106,7 @@ public interface TransactionInfo extends TransactionSpec {
         return ArmyTransactionInfo.forXaEnd(flags, info);
     }
 
-    static TransactionInfo forXaStartJoin(TransactionInfo info) {
+    static TransactionInfo forXaJoin(TransactionInfo info) {
         return ArmyTransactionInfo.forXaStarWithJoin(info);
     }
 
@@ -114,6 +118,36 @@ public interface TransactionInfo extends TransactionSpec {
     ///         {@link RmSession#TM_SUSPEND}.
     static TransactionInfo forXaResume(TransactionInfo info) {
         return ArmyTransactionInfo.forXaResume(info);
+    }
+
+
+    static void validateTransactionInfo(final @Nullable TransactionInfo info, final TransactionOption option) {
+        Objects.requireNonNull(info, "info");
+
+        _Assert.isTrue(info.inTransaction(), "info is not in transaction");
+
+        boolean match;
+
+        match = info.isReadOnly() == option.isReadOnly();
+        _Assert.isTrue(match, "info and option readOnly is not match");
+
+        final Isolation isolation = option.isolation();
+
+        match = isolation == null || isolation.equals(info.isolation());
+        _Assert.isTrue(match, "info and option isolation is not match");
+
+        match = (isolation == null) == info.nonNullOf(Option.DEFAULT_ISOLATION);
+        _Assert.isTrue(match, "info and option default isolation is not match");
+
+        match = Objects.equals(info.valueOf(Option.TIMEOUT_MILLIS), option.valueOf(Option.TIMEOUT_MILLIS));
+        _Assert.isTrue(match, "info and option timeout is not match");
+
+        match = Objects.equals(info.valueOf(Option.NAME), option.valueOf(Option.NAME));
+        _Assert.isTrue(match, "info and option name is not match");
+
+        match = Objects.equals(info.valueOf(Option.LABEL), option.valueOf(Option.LABEL));
+        _Assert.isTrue(match, "info and option label is not match");
+
     }
 
     interface InfoBuilder {

@@ -553,7 +553,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
                 }
                 resultInfo = startNewBranch(xid, flags, option);
             } else if (flags == RmSession.TM_JOIN) {
-                resultInfo = RmUtils.simpleHandleXaJoin(this, info, xid);
+                resultInfo = RmUtils.pseudoJoin(this, info, xid);
             } else {
                 throw _Exceptions.xaInvalidFlag(this, flags, "start");
             }
@@ -580,15 +580,7 @@ abstract class MySQLExecutor extends JdbcExecutor {
             info = this.transactionInfo;
 
             final Xid targetXid;
-            final XaStates states;
-
-            if (info == null || (targetXid = info.valueOf(Option.XID)) == null || !targetXid.equals(xid)) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid); // here use xid
-            } else if ((states = info.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states);
-            } else if ((flags & RmSession.TM_SUSPEND) != 0) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states);
-            }
+            targetXid = RmUtils.validateEnd(this, info, xid);
 
             final StringBuilder builder = new StringBuilder(140);
             builder.append("XA END");

@@ -190,7 +190,7 @@ non-sealed class ArmySyncLocalSession extends ArmySyncSession implements SyncLoc
             throw wrapSessionError(e);
         }
 
-        assertTransactionInfo(info, option);
+        TransactionInfo.validateTransactionInfo(info, option);
 
         if (this.transactionInfo != null) {
             throw _Exceptions.concurrentModification(this);

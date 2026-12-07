@@ -23,7 +23,6 @@ import io.army.option.Option;
 import io.army.result.ChildUpdateException;
 import io.army.transaction.TransactionInfo;
 import io.army.transaction.TransactionOption;
-import io.army.transaction.XaStates;
 import io.army.transaction.Xid;
 import io.army.util.RmUtils;
 import io.army.util._Assert;
@@ -227,51 +226,25 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         RmUtils.notNullXid(this, xid);
         RmUtils.validateStartFlag(this, flags);
 
-        final TransactionInfo resumeInfo, joinInfo;
+        final TransactionInfo suspendedInfo, succeedInfo;
         switch (flags) {
             case RmSpec.TM_NO_FLAGS: {
                 if (this.transactionInfoMap.get(xid) != null) {
                     throw _Exceptions.existsTransaction(this, xid);
                 }
-                resumeInfo = joinInfo = null;
+                suspendedInfo = succeedInfo = null;
             }
             break;
             case RmSpec.TM_RESUME: {
-                if ((resumeInfo = this.transactionInfoMap.get(xid)) == null) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
-                }
-
-                final int txFlags;
-                txFlags = resumeInfo.nonNullOf(Option.XA_FLAGS);
-                final XaStates states = resumeInfo.nonNullOf(Option.XA_STATES);
-
-                if ((txFlags & RmSpec.TM_SUSPEND) == 0) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
-                } else if (states != XaStates.SUSPENDED) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "resume");
-                }
-
-                joinInfo = null;
+                suspendedInfo = this.transactionInfoMap.get(xid);
+                RmUtils.validateResume(this, suspendedInfo, xid);
+                succeedInfo = null;
             }
             break;
             case RmSpec.TM_JOIN: {
-                if ((joinInfo = this.transactionInfoMap.get(xid)) == null) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                }
-
-                final int txFlags;
-                txFlags = joinInfo.nonNullOf(Option.XA_FLAGS);
-                final XaStates states = joinInfo.nonNullOf(Option.XA_STATES);
-
-                if ((txFlags & RmSpec.TM_FAIL) != 0) {
-                    throw _Exceptions.xaTransactionRollbackOnly(this, xid);
-                } else if ((txFlags & RmSpec.TM_SUCCESS) == 0) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                } else if (states != XaStates.IDLE) {
-                    throw _Exceptions.xaNotFoundBranch(this, xid, "join");
-                }
-
-                resumeInfo = null;
+                succeedInfo = this.transactionInfoMap.get(xid);
+                RmUtils.validateJoin(this, succeedInfo, xid);
+                suspendedInfo = null;
             }
             break;
             default:
@@ -280,28 +253,28 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         } // switch
 
 
-        final TransactionInfo info;
+        final TransactionInfo resultInfo;
         try {
-            info = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
+            resultInfo = ((SyncRmExecutor) this.executor).start(xid, flags, option, Option.EMPTY_FUNC);
         } catch (SessionException e) {
             throw e;
         } catch (RuntimeException e) {
             throw wrapSessionError(e);
         }
 
-        assertXaStartTransaction(xid, info, flags, option);
+        RmUtils.validateStartTransactionInfo(xid, resultInfo, flags, option);
 
-        if (resumeInfo != null) {
-            assertXaResumeTransactionInfo(info, resumeInfo);
-            if (this.transactionInfoMap.put(xid, info) != resumeInfo) {
+        if (suspendedInfo != null) {
+            RmUtils.validateResumeTransactionInfo(resultInfo, suspendedInfo);
+            if (this.transactionInfoMap.put(xid, resultInfo) != suspendedInfo) {
                 throw _Exceptions.concurrentModification(this);
             }
-        } else if (joinInfo != null) {
-            assertXaJoinTransactionInfo(info, joinInfo);
-            if (this.transactionInfoMap.put(xid, info) != joinInfo) {
+        } else if (succeedInfo != null) {
+            RmUtils.validateJoinTransactionInfo(resultInfo, succeedInfo);
+            if (this.transactionInfoMap.put(xid, resultInfo) != succeedInfo) {
                 throw _Exceptions.concurrentModification(this);
             }
-        } else if (this.transactionInfoMap.put(xid, info) != null) {
+        } else if (this.transactionInfoMap.put(xid, resultInfo) != null) {
             throw _Exceptions.concurrentModification(this);
         }
 
@@ -320,17 +293,8 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
         final TransactionInfo targetInfo;
         targetInfo = this.transactionInfoMap.get(xid);
 
-        if (targetInfo == null) {
-            throw _Exceptions.rmNoTransaction(this, xid);
-        }
-
-        final XaStates states;
         final Xid targetXid;
-
-        targetXid = targetInfo.nonNullOf(Option.XID);
-        if ((states = targetInfo.nonNullOf(Option.XA_STATES)) != XaStates.ACTIVE) {
-            throw _Exceptions.xaTransactionDontSupportEndCommand(this, targetXid, states); // use infoXid
-        }
+        targetXid = RmUtils.validateEnd(this, targetInfo, xid);
 
         final TransactionInfo info;
         try {
@@ -341,7 +305,7 @@ non-sealed class ArmySyncRmSession extends ArmySyncSession implements SyncRmSess
             throw wrapSessionError(e);
         }
 
-        assertXaEndTransactionInfo(targetInfo, flags, info);
+        RmUtils.validateEndTransactionInfo(targetInfo, flags, info);
 
         if (this.transactionInfoMap.put(targetXid, info) != targetInfo) {
             throw _Exceptions.concurrentModification(this);

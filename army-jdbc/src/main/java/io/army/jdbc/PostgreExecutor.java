@@ -747,7 +747,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
                 resultInfo = startLocalTransaction(xid, flags, option);
 
             } else if (flags == RmSession.TM_JOIN) {
-                resultInfo = RmUtils.simpleHandleXaJoin(this, info, xid);
+                resultInfo = RmUtils.pseudoJoin(this, info, xid);
             } else {
                 throw _Exceptions.xaInvalidFlag(this, flags, "start");
             }
@@ -771,21 +771,7 @@ abstract class PostgreExecutor extends JdbcExecutor {
             final TransactionInfo info;
             info = this.transactionInfo;
 
-            if (info == null) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid);
-            } else if (!xid.equals(info.nonNullOf(Option.XID))) {
-                throw _Exceptions.xaNonCurrentTransaction(this, xid);
-            }
-
-            final XaStates states;
-            states = info.nonNullOf(Option.XA_STATES);
-            final int targetFlags = info.nonNullOf(Option.XA_FLAGS);
-
-            if (states != XaStates.ACTIVE) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(this, xid, states);
-            } else if ((targetFlags & RmSession.TM_SUSPEND) != 0) {
-                throw _Exceptions.xaTransactionDontSupportEndCommand(this, xid, states);
-            }
+            RmUtils.validateEnd(this, info, xid);
 
             final TransactionInfo newInfo;
             newInfo = TransactionInfo.forXaEnd(flags, info);
