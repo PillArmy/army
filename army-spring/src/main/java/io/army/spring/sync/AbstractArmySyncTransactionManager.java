@@ -20,6 +20,8 @@
 
 package io.army.spring.sync;
 
+import io.army.spring.ArmyTransactionObject;
+import io.army.spring.SpringUtils;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -596,7 +598,7 @@ public abstract class AbstractArmySyncTransactionManager
                     logger.debug("Participating in existing transaction with propagation 'supports'");
                 }
                 if (isValidateExistingTransactionForSupports()) {
-                    validateExistingTransaction(definition);
+                    validateExistingTransaction(definition, transaction);
                 }
                 final boolean newSynchronization;
                 newSynchronization = (getTransactionSynchronization() != SYNCHRONIZATION_NEVER);
@@ -611,7 +613,7 @@ public abstract class AbstractArmySyncTransactionManager
                     logger.debug("Participating in existing transaction");
                 }
                 if (isValidateExistingTransaction()) {
-                    validateExistingTransaction(definition);
+                    validateExistingTransaction(definition, transaction);
                 }
                 final boolean newSynchronization;
                 newSynchronization = (getTransactionSynchronization() != SYNCHRONIZATION_NEVER);
@@ -639,35 +641,43 @@ public abstract class AbstractArmySyncTransactionManager
     ///
     /// A read-write transaction definition cannot participate in a read-only
     /// existing transaction.
-    private void validateExistingTransaction(TransactionDefinition definition) {
+    private void validateExistingTransaction(TransactionDefinition definition, Object transaction) {
         final int requestedIsolationLevel;
         requestedIsolationLevel = definition.getIsolationLevel();
 
-        if (requestedIsolationLevel != TransactionDefinition.ISOLATION_DEFAULT) {
-            final Integer currentIsolationLevel;
-            currentIsolationLevel = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
-            if (currentIsolationLevel == null || currentIsolationLevel < requestedIsolationLevel) {
-                final String currentIsolationName;
-                if (currentIsolationLevel == null) {
-                    currentIsolationName = "(unknown)";
-                } else {
-                    currentIsolationName = isolationLevelName(currentIsolationLevel);
-                }
+        final boolean currentReadOnly;
+        currentReadOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly();
 
-                final String m;
-                m = String.format("Participating transaction with definition [%s] specifies isolation level " +
-                        "which is incompatible with existing transaction: %s", definition, currentIsolationName);
-                throw new IllegalTransactionStateException(m);
+        Integer currentIsolationLevel;
+        currentIsolationLevel = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+
+        final Integer springIsolationLevelFromArmy;
+        if (currentIsolationLevel != null) {
+            springIsolationLevelFromArmy = null;
+        } else if (transaction instanceof ArmyTransactionObject ato) {
+            springIsolationLevelFromArmy = ato.getSpringIsolationLevel();
+        } else {
+            springIsolationLevelFromArmy = null;
+        }
+
+        if (currentIsolationLevel == null) {
+            currentIsolationLevel = springIsolationLevelFromArmy;
+        }
+
+        if (definition.isReadOnly() != currentReadOnly) {
+            throw transactionNotIncomplete(definition, currentReadOnly, currentIsolationLevel);
+        }
+
+        if (requestedIsolationLevel == TransactionDefinition.ISOLATION_DEFAULT) {
+
+            if (currentIsolationLevel == null || currentIsolationLevel < requestedIsolationLevel) {
+                throw transactionNotIncomplete(definition, currentReadOnly, currentIsolationLevel);
             }
         }
 
-        if (!definition.isReadOnly() && TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
-            final String m;
-            m = String.format("Participating transaction with definition [%s] is not marked as read-only " +
-                    "but existing transaction is", definition);
-            throw new IllegalTransactionStateException(m);
-        }
+
     }
+
 
     /// Return the name of the given Spring isolation level.
     private static String isolationLevelName(final int isolationLevel) {
@@ -1586,6 +1596,28 @@ public abstract class AbstractArmySyncTransactionManager
         return (int) timeoutMillis;
     }
 
+
+    /// @see #validateExistingTransaction(TransactionDefinition, Object)
+    private static IllegalTransactionStateException transactionNotIncomplete(TransactionDefinition definition,
+                                                                             boolean currentReadOnly,
+                                                                             @Nullable Integer currentIsolationLevel) {
+
+        final Isolation currentIsolation;
+        if (currentIsolationLevel == null) {
+            currentIsolation = null;
+        } else {
+            currentIsolation = SpringUtils.toSpringIsolation(currentIsolationLevel);
+        }
+
+        final String m;
+        m = String.format("Participating %s which is incompatible with existing transaction[name:%s , readonly:%s, isolation:%s]",
+                SpringUtils.transactionDefinitionToString(definition),
+                TransactionSynchronizationManager.getCurrentTransactionName(),
+                currentReadOnly,
+                currentIsolation
+        );
+        return new IllegalTransactionStateException(m);
+    }
 
 
     /// TransactionStatus variant that carries the transaction object owning a

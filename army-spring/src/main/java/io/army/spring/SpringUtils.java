@@ -21,9 +21,14 @@ import io.army.session.SessionException;
 import io.army.transaction.Isolation;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.NestedRuntimeException;
-import org.springframework.transaction.*;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.io.Closeable;
+import java.util.Objects;
 
 public abstract class SpringUtils {
 
@@ -54,43 +59,93 @@ public abstract class SpringUtils {
     }
 
 
-    public static RuntimeException handleTransactionError(Exception cause, @Nullable String txLabel) {
-        final RuntimeException error;
-        if (cause instanceof TransactionException e) {
-            error = e;
-        } else if (cause instanceof SessionException e) {
-            error = wrapSessionError(e, txLabel);
-        } else {
-            String m = String.format("transaction[label:%s] error, %s", txLabel, cause.getMessage());
-            error = new RuntimeException(m, cause);
-        }
-        return error;
+    public static String transactionDefinitionToString(TransactionDefinition definition) {
+        return String.format("TransactionDefinition[name:%s,readOnly:%s,isolation:%s,propagation:%s]",
+                definition.getName(),
+                definition.isReadOnly(),
+                toSpringIsolation(definition.getIsolationLevel()),
+                toSpringPropagation(definition.getPropagationBehavior())
+
+        );
+    }
+
+
+    /// Convert a Spring isolation constant to the matching
+    /// {@link org.springframework.transaction.annotation.Isolation} enum.
+    ///
+    /// @param springIsolation one of the isolation constants declared by
+    ///                        {@link TransactionDefinition}
+    /// @return the matching Spring isolation enum
+    /// @throws IllegalArgumentException throw when the isolation constant is unknown
+    public static org.springframework.transaction.annotation.Isolation toSpringIsolation(final int springIsolation) {
+        return switch (springIsolation) {
+            case TransactionDefinition.ISOLATION_DEFAULT ->
+                    org.springframework.transaction.annotation.Isolation.DEFAULT;
+            case TransactionDefinition.ISOLATION_READ_UNCOMMITTED ->
+                    org.springframework.transaction.annotation.Isolation.READ_UNCOMMITTED;
+            case TransactionDefinition.ISOLATION_READ_COMMITTED ->
+                    org.springframework.transaction.annotation.Isolation.READ_COMMITTED;
+            case TransactionDefinition.ISOLATION_REPEATABLE_READ ->
+                    org.springframework.transaction.annotation.Isolation.REPEATABLE_READ;
+            case TransactionDefinition.ISOLATION_SERIALIZABLE ->
+                    org.springframework.transaction.annotation.Isolation.SERIALIZABLE;
+            default ->
+                    throw new IllegalArgumentException(String.format("unknown springIsolation[%s]", springIsolation));
+        };
+    }
+
+
+    /// Convert a Spring propagation constant to the matching {@link Propagation} enum.
+    ///
+    /// @param springPropagation one of the propagation constants declared by
+    ///                          {@link TransactionDefinition}
+    /// @return the matching Spring propagation enum
+    /// @throws IllegalArgumentException throw when the propagation constant is unknown
+    public static Propagation toSpringPropagation(final int springPropagation) {
+        return switch (springPropagation) {
+            case TransactionDefinition.PROPAGATION_REQUIRED -> Propagation.REQUIRED;
+            case TransactionDefinition.PROPAGATION_SUPPORTS -> Propagation.SUPPORTS;
+            case TransactionDefinition.PROPAGATION_MANDATORY -> Propagation.MANDATORY;
+            case TransactionDefinition.PROPAGATION_REQUIRES_NEW -> Propagation.REQUIRES_NEW;
+            case TransactionDefinition.PROPAGATION_NOT_SUPPORTED -> Propagation.NOT_SUPPORTED;
+            case TransactionDefinition.PROPAGATION_NEVER -> Propagation.NEVER;
+            case TransactionDefinition.PROPAGATION_NESTED -> Propagation.NESTED;
+            default ->
+                    throw new IllegalArgumentException(String.format("unknown springPropagation[%s]", springPropagation));
+        };
     }
 
 
     @Nullable
     public static Isolation toArmyIsolation(final int springIsolation) {
-        final Isolation isolation;
-        switch (springIsolation) {
-            case TransactionDefinition.ISOLATION_REPEATABLE_READ:
-                isolation = Isolation.REPEATABLE_READ;
-                break;
-            case TransactionDefinition.ISOLATION_READ_COMMITTED:
-                isolation = Isolation.READ_COMMITTED;
-                break;
-            case TransactionDefinition.ISOLATION_SERIALIZABLE:
-                isolation = Isolation.SERIALIZABLE;
-                break;
-            case TransactionDefinition.ISOLATION_READ_UNCOMMITTED:
-                isolation = Isolation.READ_UNCOMMITTED;
-                break;
-            case TransactionDefinition.ISOLATION_DEFAULT:
-                isolation = null;
-                break;
-            default:
-                throw new IllegalArgumentException(String.format("unknown springIsolation[%s]", springIsolation));
+        return switch (springIsolation) {
+            case TransactionDefinition.ISOLATION_REPEATABLE_READ -> Isolation.REPEATABLE_READ;
+            case TransactionDefinition.ISOLATION_READ_COMMITTED -> Isolation.READ_COMMITTED;
+            case TransactionDefinition.ISOLATION_SERIALIZABLE -> Isolation.SERIALIZABLE;
+            case TransactionDefinition.ISOLATION_READ_UNCOMMITTED -> Isolation.READ_UNCOMMITTED;
+            case TransactionDefinition.ISOLATION_DEFAULT -> null;
+            default ->
+                    throw new IllegalArgumentException(String.format("unknown springIsolation[%s]", springIsolation));
+        };
+    }
+
+
+    public static int armyIsolationToSpringIsolationLevel(final Isolation isolation) {
+        Objects.requireNonNull(isolation);
+
+        final int springIsolationLevel;
+        if (isolation.equals(io.army.transaction.Isolation.READ_COMMITTED)) {
+            springIsolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED;
+        } else if (isolation.equals(io.army.transaction.Isolation.REPEATABLE_READ)) {
+            springIsolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ;
+        } else if (isolation.equals(io.army.transaction.Isolation.SERIALIZABLE)) {
+            springIsolationLevel = TransactionDefinition.ISOLATION_SERIALIZABLE;
+        } else if (isolation.equals(io.army.transaction.Isolation.READ_UNCOMMITTED)) {
+            springIsolationLevel = TransactionDefinition.ISOLATION_READ_UNCOMMITTED;
+        } else {
+            springIsolationLevel = TransactionDefinition.ISOLATION_DEFAULT;
         }
-        return isolation;
+        return springIsolationLevel;
     }
 
     public static void closeResource(final Closeable session, final Throwable cause) {

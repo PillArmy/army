@@ -18,6 +18,7 @@ package io.army.spring.sync;
 
 import io.army.option.Option;
 import io.army.session.*;
+import io.army.spring.ArmyTransactionObject;
 import io.army.spring.SpringUtils;
 import io.army.transaction.HandleMode;
 import io.army.transaction.TransactionOption;
@@ -443,7 +444,8 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
     }
 
 
-    private static final class LocalTransactionObject implements SavepointManager, SmartTransactionObject {
+    private static final class LocalTransactionObject
+            implements SavepointManager, SmartTransactionObject, ArmyTransactionObject {
 
         private SyncLocalSession session;
 
@@ -518,14 +520,25 @@ public final class ArmySyncLocalSessionTransactionManager extends AbstractArmySy
 
         @Override
         public void flush() {
-//            final LocalSession session = this.session;
-//            if (session != null) {
-//
-//            }
+            // no-op
+        }
+
+        @Override
+        public int getSpringIsolationLevel() {
+            final SyncSession session = this.session;
+            final int level;
+
+            if (session != null && session.inTransaction()) {
+                level = SpringUtils.armyIsolationToSpringIsolationLevel(session.transactionInfo().isolation());
+            } else {
+                level = TransactionDefinition.ISOLATION_DEFAULT;
+            }
+
+            return level;
         }
 
 
-    }//ArmyTransactionObject
+    } // ArmyTransactionObject
 
 
 }

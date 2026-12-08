@@ -19,6 +19,7 @@ package io.army.spring.sync;
 
 import io.army.session.SyncSession;
 import io.army.spring.IsolationNotMatchException;
+import io.army.spring.SpringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.*;
@@ -99,11 +100,11 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
             }
         }
 
-
         final TransactionStatus status = this.transactionManager.getTransaction(definition);
 
         T result;
         try {
+
             if (this.transactionManager instanceof ArmySyncTransactionManager tx && !status.isNewTransaction()) {
                 final SyncSession session = tx.tryCurrentSession();
                 if (session != null
@@ -202,9 +203,15 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
 
 
     private boolean isolationNotMatch(SyncSession session, TransactionDefinition definition) {
+        final int requestedIsolationLevel = definition.getIsolationLevel();
+
         if (this.transactionManager instanceof AbstractArmySyncTransactionManager tx) {
+
             final boolean validated;
-            if (definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_SUPPORTS) {
+
+            if (requestedIsolationLevel == TransactionDefinition.ISOLATION_DEFAULT) {
+                validated = false;
+            } else if (definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_SUPPORTS) {
                 validated = tx.isValidateExistingTransactionForSupports();
             } else {
                 validated = tx.isValidateExistingTransaction();
@@ -222,17 +229,7 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
         }
 
         final int armyLevel;
-        if (armyIsolation == io.army.transaction.Isolation.READ_COMMITTED) {
-            armyLevel = TransactionDefinition.ISOLATION_READ_COMMITTED;
-        } else if (armyIsolation == io.army.transaction.Isolation.REPEATABLE_READ) {
-            armyLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ;
-        } else if (armyIsolation == io.army.transaction.Isolation.SERIALIZABLE) {
-            armyLevel = TransactionDefinition.ISOLATION_SERIALIZABLE;
-        } else if (armyIsolation == io.army.transaction.Isolation.READ_UNCOMMITTED) {
-            armyLevel = TransactionDefinition.ISOLATION_READ_UNCOMMITTED;
-        } else {
-            armyLevel = TransactionDefinition.ISOLATION_DEFAULT;
-        }
+        armyLevel = SpringUtils.armyIsolationToSpringIsolationLevel(armyIsolation);
 
         // armyLevel representing existing transaction isolation
         return armyLevel > 0 && armyLevel < isolation;
