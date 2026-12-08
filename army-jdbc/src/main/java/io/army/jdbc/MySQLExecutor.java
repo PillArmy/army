@@ -552,8 +552,6 @@ abstract class MySQLExecutor extends JdbcExecutor {
                     throw _Exceptions.xaBusyOnOtherTransaction(this, xid);
                 }
                 resultInfo = startNewBranch(xid, flags, option);
-            } else if (flags == RmSession.TM_JOIN) {
-                resultInfo = RmUtils.pseudoJoin(this, info, xid);
             } else {
                 throw _Exceptions.xaInvalidFlag(this, flags, "start");
             }
@@ -740,11 +738,13 @@ abstract class MySQLExecutor extends JdbcExecutor {
 
         @Override
         public final int startSupportFlags() {
-            return RmSession.TM_JOIN;
+            //  In actual testing, MySQL 9.7.0 does not support TM_JOIN AND TM_RESUME .
+            return RmSession.TM_NO_FLAGS;
         }
 
         @Override
         public final int endSupportFlags() {
+            //  In actual testing, MySQL 9.7.0 does not support TM_SUSPEND .
             return RmSession.TM_SUCCESS | RmSession.TM_FAIL;
         }
 
