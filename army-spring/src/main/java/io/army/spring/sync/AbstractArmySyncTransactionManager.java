@@ -668,7 +668,7 @@ public abstract class AbstractArmySyncTransactionManager
             throw transactionNotIncomplete(definition, currentReadOnly, currentIsolationLevel);
         }
 
-        if (requestedIsolationLevel == TransactionDefinition.ISOLATION_DEFAULT) {
+        if (requestedIsolationLevel != TransactionDefinition.ISOLATION_DEFAULT) {
 
             if (currentIsolationLevel == null || currentIsolationLevel < requestedIsolationLevel) {
                 throw transactionNotIncomplete(definition, currentReadOnly, currentIsolationLevel);
