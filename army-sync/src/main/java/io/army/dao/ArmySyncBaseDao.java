@@ -20,9 +20,7 @@ import io.army.criteria.LiteralMode;
 import io.army.criteria.Select;
 import io.army.criteria.Update;
 import io.army.lang.Nullable;
-import io.army.meta.FieldMeta;
-import io.army.meta.PrimaryFieldMeta;
-import io.army.meta.TableMeta;
+import io.army.meta.*;
 import io.army.modelgen._MetaBridge;
 import io.army.session.SyncSession;
 import io.army.session.SyncSessionContext;
@@ -49,7 +47,7 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
 
     @Override
     public <T> void batchSave(List<T> domainList) {
-        if(!domainList.isEmpty()){
+        if (!domainList.isEmpty()) {
             this.sessionContext.currentSession().batchSave(domainList, batchSaveLiteralMode());
         }
     }
@@ -164,5 +162,46 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
     protected final SyncSession session() {
         return this.sessionContext.currentSession();
     }
+
+
+    protected final <T> TableMeta<T> tableMetaOf(T domain) {
+        return tableMetaOf(this.sessionContext.currentSession(), domain);
+    }
+
+    @SuppressWarnings("unchecked")
+    protected final <T> TableMeta<T> tableMetaOf(SyncSession session, T domain) {
+        final Class<T> domainClass = (Class<T>) domain.getClass();
+        return session.tableMeta(domainClass);
+    }
+
+    protected final <T> SimpleTableMeta<T> simpleTableMeta(T domain) {
+        return (SimpleTableMeta<T>) tableMetaOf(this.sessionContext.currentSession(), domain);
+    }
+
+
+    protected final <T> SimpleTableMeta<T> simpleTableMeta(SyncSession session, T domain) {
+        return (SimpleTableMeta<T>) tableMetaOf(session, domain);
+    }
+
+    protected final <T> ChildTableMeta<T> childTableMeta(T domain) {
+        return (ChildTableMeta<T>) tableMetaOf(this.sessionContext.currentSession(), domain);
+    }
+
+
+    protected final <T> ChildTableMeta<T> childTableMeta(SyncSession session, T domain) {
+        return (ChildTableMeta<T>) tableMetaOf(session, domain);
+    }
+
+    protected final <P, T> ComplexTableMeta<P, T> complexTableMeta(T domain) {
+        return (ComplexTableMeta<P, T>) tableMetaOf(this.sessionContext.currentSession(), domain);
+    }
+
+
+    protected final <P, T> ComplexTableMeta<P, T> complexTableMeta(SyncSession session, T domain) {
+        return (ComplexTableMeta<P, T>) tableMetaOf(session, domain);
+    }
+
+
+
 
 }
