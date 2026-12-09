@@ -664,7 +664,7 @@ public abstract class AbstractArmySyncTransactionManager
             currentIsolationLevel = springIsolationLevelFromArmy;
         }
 
-        if (definition.isReadOnly() != currentReadOnly) {
+        if (!definition.isReadOnly() && currentReadOnly) {
             throw transactionNotIncomplete(definition, currentReadOnly, currentIsolationLevel);
         }
 
