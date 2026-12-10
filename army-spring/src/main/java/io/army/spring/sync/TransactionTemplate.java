@@ -74,26 +74,25 @@ public interface TransactionTemplate extends TransactionOperations {
     /// ```
     ///
     /// @param readOnly whether the operation is read-only
-    /// @param action the operation to execute
-    /// @param <T> the result type
+    /// @param action   the operation to execute
+    /// @param <T>      the result type
     /// @return the result of `action`, possibly `null`
     /// @throws TransactionException if transaction management fails
     /// @see AbstractArmySyncTransactionManager#setValidateExistingTransactionForSupports(boolean)
-    /// @see #executeSingleNoNull(boolean, TransactionCallback)
+    /// @see #executeSingleNonNull(boolean, TransactionCallback)
     /// @see #of(Propagation, Isolation, boolean)
-    <T extends @Nullable Object> T executeSingle( boolean readOnly, TransactionCallback<T> action)
+    <T extends @Nullable Object> T executeSingle(boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
     <T extends @Nullable Object> T execute(TransactionDefinition definition, TransactionCallback<T> action)
             throws TransactionException;
 
 
-
-    <T> T executeNoNull(boolean readOnly, TransactionCallback<T> action)
+    <T> T executeNonNull(boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
 
-    <T> T executeNoNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action)
+    <T> T executeNonNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
     /// Execute a single-statement operation with `PROPAGATION_SUPPORTS` and reject a
@@ -134,18 +133,18 @@ public interface TransactionTemplate extends TransactionOperations {
     /// ```
     ///
     /// @param readOnly whether the operation is read-only
-    /// @param action the operation to execute
-    /// @param <T> the result type
+    /// @param action   the operation to execute
+    /// @param <T>      the result type
     /// @return the non-null result of `action`
     /// @throws TransactionException if transaction management fails
     /// @throws NullPointerException if `action` returns `null`
     /// @see AbstractArmySyncTransactionManager#setValidateExistingTransactionForSupports(boolean)
     /// @see #executeSingle(boolean, TransactionCallback)
     /// @see #of(Propagation, Isolation, boolean)
-    <T > T executeSingleNoNull(boolean readOnly, TransactionCallback<T> action)
+    <T> T executeSingleNonNull(boolean readOnly, TransactionCallback<T> action)
             throws TransactionException;
 
-    <T> T executeNoNull(TransactionDefinition definition, TransactionCallback<T> action)
+    <T> T executeNonNull(TransactionDefinition definition, TransactionCallback<T> action)
             throws TransactionException;
 
 
@@ -159,6 +158,9 @@ public interface TransactionTemplate extends TransactionOperations {
     void executeWithoutResult(TransactionDefinition definition, Consumer<TransactionStatus> action)
             throws TransactionException;
 
+    void executeSingleWithoutResult(Consumer<TransactionStatus> action)
+            throws TransactionException;
+
     boolean isSupportsExecuteSingle();
 
 
@@ -167,11 +169,20 @@ public interface TransactionTemplate extends TransactionOperations {
     //
 
 
-    static TransactionDefinition of(Isolation isolation, boolean readOnly) {
+    static TransactionDefinition singleDefinition(boolean readOnly) {
         final DefaultTransactionDefinition definition = new DefaultTransactionDefinition();
-        definition.setIsolationLevel(isolation.value());
+
+        definition.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS); // Propagation must be SUPPORTS
+        definition.setIsolationLevel(TransactionDefinition.ISOLATION_DEFAULT);
         definition.setReadOnly(readOnly);
+
         return definition;
+    }
+
+
+    static TransactionDefinition of(Isolation isolation, boolean readOnly) {
+        // here , Propagation must be REQUIRED
+        return TransactionTemplate.of(Propagation.REQUIRED, isolation, readOnly);
     }
 
     static TransactionDefinition of(Propagation propagation, Isolation isolation, boolean readOnly) {

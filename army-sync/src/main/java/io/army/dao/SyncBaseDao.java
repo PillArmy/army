@@ -54,9 +54,15 @@ public interface SyncBaseDao {
 
     <T> List<T> findAll(Class<T> domainClass);
 
-    <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable  Boolean asc);
+    <T> List<T> findAllWithIdSort(Class<T> domainClass, @Nullable Boolean asc);
 
-    <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName,@Nullable Boolean asc);
+    <T> List<T> findAllWithFieldSort(Class<T> domainClass, String fieldName, @Nullable Boolean asc);
+
+    @Nullable
+    <T, F> F findExtremumId(Class<T> domainClass, Class<F> idClass, boolean max);
+
+    @Nullable
+    <T, F> F findExtremumField(Class<T> domainClass, Class<F> fieldClass, String fieldName, boolean max);
 
 
 }

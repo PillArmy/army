@@ -19,6 +19,7 @@ package io.army.dao;
 import io.army.criteria.LiteralMode;
 import io.army.criteria.Select;
 import io.army.criteria.Update;
+import io.army.criteria.impl.SQLs;
 import io.army.lang.Nullable;
 import io.army.meta.*;
 import io.army.modelgen._MetaBridge;
@@ -28,6 +29,8 @@ import io.army.util.SQLStmts;
 import io.army.util.SyncCriteria;
 
 import java.util.List;
+
+import static io.army.criteria.impl.SQLs.AS;
 
 /// This class is an abstract implementation of {@link SyncBaseDao}
 ///
@@ -140,6 +143,34 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
         return session.queryList(stmt, domainClass);
     }
 
+    @Nullable
+    @Override
+    public <T, F> F findExtremumId(Class<T> domainClass, Class<F> idClass, boolean max) {
+        return findExtremumField(domainClass, idClass, TableMeta.ID, max);
+    }
+
+    @Nullable
+    @Override
+    public <T, F> F findExtremumField(Class<T> domainClass, Class<F> fieldClass, String fieldName, boolean max) {
+        final SyncSession session = this.sessionContext.currentSession();
+        final TableMeta<T> tableMeta = session.tableMeta(domainClass);
+        final FieldMeta<T> field = tableMeta.field(fieldName);
+
+        final Select stmt;
+        stmt = SQLs.query()
+                .select(tableMeta.field(fieldName))
+                .from(tableMeta, AS, "t")
+                .orderBy(oc -> {
+                    if (max) {
+                        oc.accept(field.desc());
+                    } else {
+                        oc.accept(field.asc());
+                    }
+                })
+                .asQuery();
+
+        return session.queryOne(stmt, fieldClass);
+    }
 
     @Nullable
     protected static <T, R> R findByUniqueFor(final TableMeta<T> domainTable, final Class<R> returnClass,
@@ -200,8 +231,6 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
     protected final <P, T> ComplexTableMeta<P, T> complexTableMeta(SyncSession session, T domain) {
         return (ComplexTableMeta<P, T>) tableMetaOf(session, domain);
     }
-
-
 
 
 }

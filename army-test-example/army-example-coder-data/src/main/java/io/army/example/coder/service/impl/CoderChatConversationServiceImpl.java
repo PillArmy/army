@@ -24,7 +24,7 @@ public class CoderChatConversationServiceImpl extends ArmyCoderBaseService imple
 
     @Override
     public List<CoderChatConversation> queryUserConversation(long userId) {
-        return this.transactionTemplate.executeNoNull(true,
+        return this.transactionTemplate.executeNonNull(true,
                 _ -> this.dao.queryUserConversation(userId)
         );
     }
@@ -40,7 +40,7 @@ public class CoderChatConversationServiceImpl extends ArmyCoderBaseService imple
 
     @Override
     public List<Map<String, Object>> conversationMessageList(long userId, long conversationId) {
-        return this.transactionTemplate.executeNoNull(true,
+        return this.transactionTemplate.executeNonNull(true,
                 _ -> this.dao.conversationMessageList(userId, conversationId)
         );
     }
@@ -55,14 +55,14 @@ public class CoderChatConversationServiceImpl extends ArmyCoderBaseService imple
 
     @Override
     public long deleteConversation(long userId, long conversationId) {
-        return this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, false,
+        return this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, false,
                 _ -> this.dao.deleteConversation(userId, conversationId)
         );
     }
 
     @Override
     public long updateTitle(long userId, long conversationId, String title) {
-        return this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, false,
+        return this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, false,
                 _ -> this.dao.updateTitle(userId, conversationId, title)
         );
     }

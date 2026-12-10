@@ -24,7 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.*;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.CallbackPreferringPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.TransactionCallback;
@@ -77,7 +76,7 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
 
     @Override
     public <T> T executeSingle(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
-        return execute(TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly), action);
+        return execute(TransactionTemplate.singleDefinition(readOnly), action);
     }
 
     @Override
@@ -130,28 +129,28 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
 
 
     @Override
-    public <T> T executeNoNull(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
+    public <T> T executeNonNull(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
         final T result;
         result = execute(TransactionTemplate.of(Isolation.DEFAULT, readOnly), action);
         return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
     }
 
     @Override
-    public <T> T executeNoNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action) throws TransactionException {
+    public <T> T executeNonNull(Isolation isolation, boolean readOnly, TransactionCallback<T> action) throws TransactionException {
         final T result;
         result = execute(TransactionTemplate.of(isolation, readOnly), action);
         return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
     }
 
     @Override
-    public <T> T executeSingleNoNull(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
+    public <T> T executeSingleNonNull(boolean readOnly, TransactionCallback<T> action) throws TransactionException {
         final T result;
-        result = execute(TransactionTemplate.of(Propagation.SUPPORTS, Isolation.DEFAULT, readOnly), action);
+        result = execute(TransactionTemplate.singleDefinition(readOnly), action);
         return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
     }
 
     @Override
-    public <T> T executeNoNull(TransactionDefinition definition, TransactionCallback<T> action) throws TransactionException {
+    public <T> T executeNonNull(TransactionDefinition definition, TransactionCallback<T> action) throws TransactionException {
         final T result;
         result = execute(definition, action);
         return Objects.requireNonNull(result, "TransactionCallback returned null which is not allowed");
@@ -173,6 +172,11 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
     }
 
     @Override
+    public void executeSingleWithoutResult(Consumer<TransactionStatus> action) throws TransactionException {
+        execute(TransactionTemplate.singleDefinition(false), createCallback(action));
+    }
+
+    @Override
     public void executeWithoutResult(Consumer<TransactionStatus> action) throws TransactionException {
         execute(defaultDefinition(), createCallback(action));
     }
@@ -182,6 +186,7 @@ public class DefaultArmyTransactionTemplate implements TransactionTemplate {
     public boolean isSupportsExecuteSingle() {
         return this.transactionManager instanceof AbstractArmySyncTransactionManager;
     }
+
 
     private String parseCaller(StackWalker.StackFrame frame) {
         return frame.getClassName() + '#' + frame.getMethodName() + ':' + frame.getLineNumber();

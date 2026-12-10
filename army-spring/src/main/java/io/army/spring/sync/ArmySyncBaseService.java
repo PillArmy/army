@@ -117,9 +117,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final boolean result;
         if (isUseExecuteSingle()) {
-            result = this.transactionTemplate.executeSingleNoNull(true, action);
+            result = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            result = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            result = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return result;
@@ -132,9 +132,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final boolean result;
         if (isUseExecuteSingle()) {
-            result = this.transactionTemplate.executeSingleNoNull(true, action);
+            result = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            result = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            result = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return result;
@@ -147,9 +147,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final long count;
         if (isUseExecuteSingle()) {
-            count = this.transactionTemplate.executeSingleNoNull(true, action);
+            count = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            count = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            count = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return count;
@@ -157,14 +157,14 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
     @Override
     public <T> long updateField(Class<T> domainClass, Object id, String fieldName, Object fieldValue) {
-        return this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, false,
+        return this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, false,
                 _ -> getDao().updateField(domainClass, id, fieldName, fieldValue)
         );
     }
 
     @Override
     public <T, F> long updateFieldWhenMatch(Class<T> domainClass, Object id, String fieldName, F fieldValue, @Nullable F defaultValue) {
-        return this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, false,
+        return this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, false,
                 _ -> getDao().updateFieldWhenMatch(domainClass, id, fieldName, fieldValue, defaultValue)
         );
     }
@@ -176,9 +176,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final List<T> list;
         if (isUseExecuteSingle()) {
-            list = this.transactionTemplate.executeSingleNoNull(true, action);
+            list = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            list = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return list;
@@ -191,9 +191,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final List<T> list;
         if (isUseExecuteSingle()) {
-            list = this.transactionTemplate.executeSingleNoNull(true, action);
+            list = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            list = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return list;
@@ -206,9 +206,9 @@ public abstract class ArmySyncBaseService<D extends SyncBaseDao> implements Sync
 
         final List<T> list;
         if (isUseExecuteSingle()) {
-            list = this.transactionTemplate.executeSingleNoNull(true, action);
+            list = this.transactionTemplate.executeSingleNonNull(true, action);
         } else {
-            list = this.transactionTemplate.executeNoNull(Isolation.READ_COMMITTED, true, action);
+            list = this.transactionTemplate.executeNonNull(Isolation.READ_COMMITTED, true, action);
         }
 
         return list;
