@@ -147,7 +147,7 @@ public abstract class _Collections {
     }
 
     public static <K, V> HashMap<K, V> hashMapForSize(int initialSize) {
-        return new FinalHashMap<>((int) (initialSize / 0.75F));
+        return new FinalHashMap<>(((int) (initialSize / 0.75F)) + 1);
     }
 
     public static <K, V> HashMap<K, V> hashMap(int initialCapacity) {

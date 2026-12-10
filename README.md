@@ -251,7 +251,9 @@ public class StockChatConversationServiceImpl extends AbstractStockBaseService
 
     @Override
     public List<StockChatConversation> queryUserConversation(long userId) {
-        return this.transactionTemplate.executeNoNull(true,
+        // don't start transaction , because executeSingleNonNull() is  single statement operation
+        // but must use io.army.spring.sync.AbstractArmySyncTransactionManager instance manage transaction
+        return this.transactionTemplate.executeSingleNonNull(true,
                 _ -> this.stockChatConversationDao.queryUserConversation(userId)
         );
     }

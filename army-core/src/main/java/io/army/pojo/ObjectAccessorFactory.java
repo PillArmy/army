@@ -23,10 +23,7 @@ import io.army.util.FuncClassValue;
 import io.army.util._Collections;
 
 import java.lang.invoke.*;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
+import java.lang.reflect.*;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
@@ -35,6 +32,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 /// Factory for creating type-safe object accessors for POJOs and maps.
+///
 /// @since 0.6.0
 public abstract class ObjectAccessorFactory {
 
@@ -248,6 +246,55 @@ public abstract class ObjectAccessorFactory {
     }
 
 
+    private static ObjectAccessor createRecordAccessor(final Class<?> recordClass) {
+        final Map<String, ValueReader> readerMap = _Collections.hashMap();
+
+        final Map<String, Class<?>> fieldTypeMap = _Collections.hashMap();
+
+        try {
+            final MethodHandles.Lookup lookup = MethodHandles.lookup();
+
+            MethodHandle handle;
+            CallSite site;
+            String fieldName;
+            ValueReader readAccessor;
+            Class<?> fieldType;
+            Method accessorMethod;
+
+            for (RecordComponent field : recordClass.getRecordComponents()) {
+                fieldName = field.getName();
+                fieldType = field.getType();
+
+                fieldTypeMap.putIfAbsent(fieldName, fieldType);
+
+                accessorMethod = field.getAccessor();
+
+                handle = lookup.unreflect(accessorMethod);
+
+                site = LambdaMetafactory.metafactory(
+                        lookup,
+                        "get",
+                        MethodType.methodType(ValueReader.class),
+                        MethodType.methodType(Object.class, Object.class),
+                        handle,
+                        MethodType.methodType(fieldType, recordClass)
+                );
+
+                readAccessor = (ValueReader) site.getTarget().invokeExact();
+                readerMap.putIfAbsent(fieldName, readAccessor);
+
+            } // loop
+
+
+        } catch (ObjectAccessException e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new ObjectAccessException(e);
+        }
+        return createAccessor(recordClass, fieldTypeMap, readerMap, Map.of());
+    }
+
+
     private static ObjectAccessor createAccessor(final Class<?> beanClass, Map<String, Class<?>> fieldTypeMap,
                                                  final Map<String, ValueReader> readerMap,
                                                  final Map<String, ValueWriter> writerMap) {
@@ -293,7 +340,9 @@ public abstract class ObjectAccessorFactory {
 
     private static ObjectAccessor createAccessor(final Class<?> type) {
         final ObjectAccessor accessor;
-        if (FieldAccessPojo.class.isAssignableFrom(type)) {
+        if (type.isRecord()) {
+            accessor = createRecordAccessor(type);
+        } else if (FieldAccessPojo.class.isAssignableFrom(type)) {
             accessor = createFieldAccessorPair(type);
         } else {
             accessor = createMethodAccessors(type);

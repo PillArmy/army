@@ -75,6 +75,13 @@ public class MyLocalTest {
     }
 
     @Test
+    public void recordTest() {
+        final Class<?> clazz = MyRecord.class;
+        MyRecord record = new MyRecord(1, 2);
+        System.out.println(record.a());
+    }
+
+    @Test
     public void pgConnect() throws Exception {
         String url = "jdbc:postgresql://localhost:5432/postgres?currentSchema=army_types,my_stock,public";
 
@@ -95,5 +102,6 @@ public class MyLocalTest {
             }
         }
     }
+
 
 }

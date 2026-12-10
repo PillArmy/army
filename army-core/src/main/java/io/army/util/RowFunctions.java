@@ -9,6 +9,7 @@ import io.army.meta.CompositeField;
 import io.army.meta.MetaException;
 import io.army.pojo.ObjectAccessor;
 import io.army.pojo.ObjectAccessorFactory;
+import io.army.pojo.RecordWriteAccessor;
 import io.army.result.CurrentRecord;
 import io.army.result.DataRecord;
 import io.army.result.RecordMeta;
@@ -85,6 +86,9 @@ public abstract class RowFunctions {
         if ((stmt instanceof TwoStmtQueryStmt && ((TwoStmtQueryStmt) stmt).maxColumnSize() == 1)
                 || selectionList.size() == 1) {
             rowFunc = record -> record.get(0, resultClass);
+        } else if (resultClass.isRecord()) {
+            final RecordRowReader<R> reader = new RecordRowReader<>(resultClass);
+            rowFunc = reader::readRow;
         } else {
             rowFunc = RowFunctions.beanRowFunc(resultClass);
         }
@@ -191,8 +195,6 @@ public abstract class RowFunctions {
 
         @SuppressWarnings("unchecked")
         private R readRow(final CurrentRecord record) {
-            final RecordMeta meta = record.getRecordMeta();
-            final int columnCount = meta.getColumnCount();
 
             final R row;
             row = this.constructor.get();
@@ -208,6 +210,8 @@ public abstract class RowFunctions {
             Class<?>[] columnClassArray = this.columnClassArray;
             int[] propIndexArray = this.propIndexArray;
             if (columnClassArray == null) {
+                final int columnCount = record.getRecordMeta().getColumnCount();
+
                 this.columnClassArray = columnClassArray = new Class<?>[columnCount];
 
                 if (row instanceof Map<?, ?>) {
@@ -232,7 +236,52 @@ public abstract class RowFunctions {
         }
 
 
-    } // SelectionRowReader
+    } // ObjectRowReader
+
+    private static final class RecordRowReader<R> {
+
+        private final Class<R> recordClass;
+
+        private final Map<String, Object> rowMap;
+
+        private RecordWriteAccessor accessor;
+
+        private Class<?>[] columnClassArray;
+
+        private String[] columnLabelArray;
+
+        private RecordRowReader(Class<R> recordClass) {
+            _Assert.isTrue(recordClass.isRecord(), "recordClass must be Record");
+            this.recordClass = recordClass;
+            this.rowMap = _Collections.hashMapForSize(recordClass.getRecordComponents().length);
+        }
+
+        private R readRow(final CurrentRecord record) {
+            String[] columnLabelArray = this.columnLabelArray;
+            Class<?>[] columnClassArray = this.columnClassArray;
+            RecordWriteAccessor accessor = this.accessor;
+
+            if (accessor == null) {
+                this.accessor = accessor = RecordWriteAccessor.build(this.recordClass);
+
+                final int columnCount = record.getRecordMeta().getColumnCount();
+
+                this.columnClassArray = columnClassArray = new Class<?>[columnCount];
+                this.columnLabelArray = columnLabelArray = new String[columnCount];
+            }
+
+            RowFunctions.readRowColumns(columnClassArray, columnLabelArray, null, record, this.rowMap, accessor);
+
+            final Record instance;
+            instance = accessor.createRecord(this.rowMap);
+
+            this.rowMap.clear(); // finally clear map
+
+            return this.recordClass.cast(instance);
+        }
+
+
+    } // RecordRowReader
 
     private static final class MapRowReader<R> {
 
