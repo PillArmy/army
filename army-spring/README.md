@@ -65,13 +65,14 @@ with a separate flag. The new design uses standard Spring `PROPAGATION_SUPPORTS`
 
 #### `AbstractArmySyncTransactionManager` vs `AbstractPlatformTransactionManager`
 
-| Dimension | Spring base | This class |
-| --- | --- | --- |
-| `PROPAGATION_SUPPORTS` without transaction | empty status, no session | binds a support session without starting a database transaction |
-| Nested scopes | the bound session is not suspended before a new scope | the bound session is suspended and restored around the new scope |
-| Isolation validation | equality | compatibility (existing level must be at least as strong as requested) |
-| SUPPORTS participation validation | follows `validateExistingTransaction` | independent `validateExistingTransactionForSupports`, default `false` |
-| Support session release | not applicable | released when the scope completes |
+| Dimension                                  | Spring base                                                                                    | This class                                                             |
+|--------------------------------------------|------------------------------------------------------------------------------------------------|------------------------------------------------------------------------|
+| `PROPAGATION_SUPPORTS` without transaction | empty status, no session                                                                       | binds a support session without starting a database transaction        |
+| Nested scopes                              | the bound session is not suspended before a new scope                                          | the bound session is suspended and restored around the new scope       |
+| Isolation validation                       | equality                                                                                       | compatibility (existing level must be at least as strong as requested) |
+| SUPPORTS participation validation          | follows `validateExistingTransaction`                                                          | independent `validateExistingTransactionForSupports`, default `true`   |
+| Validation flags default                   | `validateExistingTransaction = false`; `validateExistingTransactionForSupports` does not exist | both default to `true`; Army emphasizes transaction strictness         |
+| Support session release                    | not applicable                                                                                 | released when the scope completes                                      |
 
 #### `ArmySyncLocalSessionTransactionManager` vs `ArmySyncLocalTransactionManager`
 
@@ -86,12 +87,12 @@ with a separate flag. The new design uses standard Spring `PROPAGATION_SUPPORTS`
 #### Isolation and read-only validation
 
 When a definition joins an existing transaction, the existing transaction's isolation level and read-only flag
-apply to the inner scope. Validation is opt-in:
+apply to the inner scope. Validation is enabled by default:
 
-| Flag | Applies to | Default | Recommended |
-| --- | --- | --- | --- |
-| `validateExistingTransaction` | `REQUIRED` / `MANDATORY` joining an existing transaction | `false` | `true` |
-| `validateExistingTransactionForSupports` | `SUPPORTS` joining an existing transaction | `false` | `true` |
+| Flag                                     | Applies to                                               | Default | Recommended |
+|------------------------------------------|----------------------------------------------------------|---------|-------------|
+| `validateExistingTransaction`            | `REQUIRED` / `MANDATORY` joining an existing transaction | `true`  | `true`      |
+| `validateExistingTransactionForSupports` | `SUPPORTS` joining an existing transaction               | `true`  | `true`      |
 
 When enabled, a join is rejected if:
 
@@ -100,8 +101,10 @@ When enabled, a join is rejected if:
 - the existing transaction does not declare an isolation level;
 - the inner definition is read-write and the existing transaction is read-only.
 
-Both flags default to `false`. Setting both to `true` in production is recommended: an incompatible inner
-definition then fails fast instead of silently inheriting the outer transaction's isolation.
+Both flags default to `true`. This is a deliberate difference from Spring's
+`AbstractPlatformTransactionManager`, whose defaults are `false`: Army emphasizes transaction strictness, so an
+incompatible inner definition fails fast instead of silently inheriting the outer transaction's isolation. Set a
+flag to `false` only when you explicitly want the lenient Spring behavior.
 
 `executeSingle` uses `Isolation.DEFAULT`, so it does not request a specific isolation level; it joins the outer
 transaction's isolation. If `validateExistingTransactionForSupports` is enabled, a read-write `executeSingle`
@@ -151,6 +154,266 @@ Notes:
 - The support session is bound to the thread, so `SyncSessionContext.currentSession()` works inside the method.
 - The support session is closed on commit, rollback, or exception.
 - For nested scopes, the outer session is suspended before a new scope and restored afterwards.
+
+---
+
+## XA Transactions: `ArmySyncTmTransactionManager` + `ArmySyncRmTransactionManager`
+
+This section shows how to wire an XA (distributed) transaction when one business operation spans
+several databases.
+
+### Mental model
+
+Use four transaction boundaries as an example:
+
+| Service | Transaction manager | Role | Owns database session? |
+| --- | --- | --- | --- |
+| `AApplicationService` | `aTransactionManager` | `ArmySyncTmTransactionManager` | No |
+| `BOrderService` | `bTransactionManager` | `ArmySyncRmTransactionManager` | Yes, B |
+| `CInventoryService` | `cTransactionManager` | `ArmySyncRmTransactionManager` | Yes, C |
+| `DAuditService` | `dTransactionManager` | `ArmySyncRmTransactionManager` | Yes, D |
+
+`aTransactionManager` is the **global coordinator**. It owns the global transaction and the branch
+`Xid`s, but it does **not** own a `SyncSessionFactory`, a `SyncSessionContext`, or a DAO.
+
+`bTransactionManager`, `cTransactionManager`, and `dTransactionManager` are **resource managers**.
+Each one owns exactly one `SyncSessionFactory` and one `SyncSessionContext`. Each RM enlists its
+session as one branch of the global transaction when service A calls it.
+
+```text
+AApplicationService
+  -> aTransactionManager (TM: global transaction)
+       -> BOrderService     -> bTransactionManager (RM B) -> B session / B DAO
+       -> CInventoryService -> cTransactionManager (RM C) -> C session / C DAO
+       -> DAuditService     -> dTransactionManager (RM D) -> D session / D DAO
+```
+
+### 1. Configure one TM and three RMs
+
+Each RM needs its own `DataSource` and `SyncSessionFactory`. The following example shows B; repeat
+the same pattern for C and D.
+
+```java
+
+@Configuration
+public class XaDataAccessConfiguration {
+
+  /// A: global XA transaction manager. No DataSource and no DAO here.
+  @Bean("aTransactionManager")
+  public ArmySyncTmTransactionManager aTransactionManager() {
+    return ArmySyncTmTransactionManager.create();
+  }
+
+  /// B: one RM owns one session factory.
+  @Bean("bSyncSessionFactory")
+  public ArmySyncSessionFactoryBean bSyncSessionFactory(
+          @Qualifier("bDataSource") DataSource dataSource) {
+    final ArmySyncSessionFactoryBean factoryBean;
+    factoryBean = ArmySyncSessionFactoryBean.create();
+
+    factoryBean.setFactoryName("b")
+            .setDataSource(dataSource)
+            .setPackagesToScan(List.of("com.example.b.domain"))
+            .setFieldGeneratorFactoryBean("bFieldGeneratorFactory");
+    return factoryBean;
+  }
+
+  /// B: the RM participates in A's global transaction.
+  @Bean("bTransactionManager")
+  public ArmySyncRmTransactionManager bTransactionManager(
+          @Qualifier("aTransactionManager") ArmySyncTmTransactionManager tm,
+          @Qualifier("bSyncSessionFactory") SyncSessionFactory sessionFactory) {
+    final ArmySyncRmTransactionManager manager;
+    manager = ArmySyncRmTransactionManager.create(tm, sessionFactory);
+
+    return manager.setUseTransactionName(true);
+  }
+
+  /// B: exactly one context for B's DAO set.
+  @Bean("bSyncSessionContext")
+  public SyncSessionContext bSyncSessionContext(
+          @Qualifier("bTransactionManager") ArmySyncRmTransactionManager manager) {
+    return manager.getSessionContext();
+  }
+
+  /// B: template used by B's service methods.
+  @Bean("bTransactionTemplate")
+  public TransactionTemplate bTransactionTemplate(
+          @Qualifier("bTransactionManager") ArmySyncRmTransactionManager manager) {
+    return new DefaultArmyTransactionTemplate(manager, true);
+  }
+
+  // Repeat the same four beans for C:
+  //   cSyncSessionFactory, cTransactionManager, cSyncSessionContext, cTransactionTemplate
+  // Repeat them again for D.
+}
+```
+
+The A-side template only needs the TM:
+
+```java
+
+@Bean("aTransactionTemplate")
+public TransactionTemplate aTransactionTemplate(
+        @Qualifier("aTransactionManager") ArmySyncTmTransactionManager tm) {
+  return new DefaultArmyTransactionTemplate(tm, true);
+}
+```
+
+### 2. Each DAO receives its own `SyncSessionContext`
+
+A DAO must use the context that belongs to the same RM as its session factory. Do not share one
+context between B, C, and D.
+
+```java
+
+@Repository("bOrderDao")
+public class BOrderDaoImpl extends ArmySyncBaseDao implements BOrderDao {
+
+  public BOrderDaoImpl(
+          @Qualifier("bSyncSessionContext") SyncSessionContext sessionContext) {
+    super(sessionContext);
+  }
+
+  // B's SQL methods, built with Army Criteria API
+}
+```
+
+For C and D, use `cSyncSessionContext` and `dSyncSessionContext` respectively:
+
+```java
+
+@Repository("cInventoryDao")
+public class CInventoryDaoImpl extends ArmySyncBaseDao implements CInventoryDao {
+
+  public CInventoryDaoImpl(
+          @Qualifier("cSyncSessionContext") SyncSessionContext sessionContext) {
+    super(sessionContext);
+  }
+}
+```
+
+The context is the bridge between the DAO and the RM's current thread-bound session. A DAO created
+with B's context must only be called while B's transaction/session is active.
+
+### 3. Service A only orchestrates
+
+`AApplicationService` starts the global transaction and calls the three downstream services. It has
+no DAO and no `SyncSessionContext`, because the TM does not own a database session.
+
+```java
+
+@Service("aApplicationService")
+public class AApplicationServiceImpl implements AApplicationService {
+
+  private final TransactionTemplate aTransactionTemplate;
+
+  private final BOrderService bOrderService;
+
+  private final CInventoryService cInventoryService;
+
+  private final DAuditService dAuditService;
+
+  public AApplicationServiceImpl(
+          @Qualifier("aTransactionTemplate") TransactionTemplate aTransactionTemplate,
+          BOrderService bOrderService,
+          CInventoryService cInventoryService,
+          DAuditService dAuditService) {
+    this.aTransactionTemplate = aTransactionTemplate;
+    this.bOrderService = bOrderService;
+    this.cInventoryService = cInventoryService;
+    this.dAuditService = dAuditService;
+  }
+
+  @Override
+  public void submitOrder(OrderCommand command) {
+    this.aTransactionTemplate.executeWithoutResult(false, _ -> {
+      this.bOrderService.create(command);
+      this.cInventoryService.reserve(command);
+      this.dAuditService.append(command);
+    });
+  }
+}
+```
+
+### 4. B, C, and D use their own DAO and their own template
+
+Each downstream service only touches its own DAO. When A's global transaction is active, its RM
+manager enlists a new branch; A commits or rolls back all branches together.
+
+```java
+
+@Service("bOrderService")
+public class BOrderServiceImpl implements BOrderService {
+
+  private final TransactionTemplate bTransactionTemplate;
+
+  private final BOrderDao bOrderDao;
+
+  public BOrderServiceImpl(
+          @Qualifier("bTransactionTemplate") TransactionTemplate bTransactionTemplate,
+          BOrderDao bOrderDao) {
+    this.bTransactionTemplate = bTransactionTemplate;
+    this.bOrderDao = bOrderDao;
+  }
+
+  @Override
+  public void create(OrderCommand command) {
+    this.bTransactionTemplate.executeWithoutResult(false,
+            _ -> this.bOrderDao.insert(command));
+  }
+}
+```
+
+`CInventoryServiceImpl` uses `cTransactionTemplate` + `CInventoryDao`; `DAuditServiceImpl` uses
+`dTransactionTemplate` + `DAuditDao`. They follow the same shape.
+
+### 5. Transaction boundaries
+
+- Call `AApplicationService` from outside any transaction. A's template starts the global
+  transaction.
+- B, C, and D must be called inside A's global transaction. Their RM managers then join as branches.
+- If B, C, or D is called directly without A, its RM runs in **standalone** mode: it starts and
+  commits a one-branch XA transaction. That is valid, but it is not atomic with the other services.
+- Do not start B, C, or D in a separate thread and expect them to join A. The global transaction is
+  thread-bound; propagate the transaction context through the service call chain.
+
+### 6. Non-negotiable discipline
+
+1. **A service only injects its own transaction manager's DAOs.**  
+   `AApplicationService` must not inject `BOrderDao`, `CInventoryDao`, or `DAuditDao`. A is a
+   coordinator; its downstream work belongs to B, C, and D services.
+
+2. **B, C, and D services must not inject each other's DAOs.**  
+   `BOrderService` only injects `BOrderDao`. If B needs inventory data, call `CInventoryService`;
+   do not inject `CInventoryDao`.
+
+3. **Each DAO must receive the matching `SyncSessionContext`.**  
+   B's DAO gets `bSyncSessionContext`, C's DAO gets `cSyncSessionContext`, D's DAO gets
+   `dSyncSessionContext`. Never reuse one context for another RM.
+
+4. **Each RM has exactly one session factory and one context.**  
+   Do not create a second `ArmySyncRmTransactionManager` for the same factory, and do not pass a
+   wrapper factory to `create`. The RM creates its own binding wrapper internally.
+
+5. **Do not rely on `@Primary` for managers or contexts.**  
+   Qualify every injection point with the bean name. Silent fallback to the wrong context produces
+   confusing `NoCurrentSessionException` errors or, worse, writes through the wrong branch.
+
+6. **Cross-service calls use service interfaces, never DAOs.**  
+   A calls `BOrderService`, not `BOrderDao`. This keeps each transaction boundary and each DAO set
+   inside its owning service.
+
+### 7. Checklist
+
+- [ ] A is `ArmySyncTmTransactionManager` and has no `SyncSessionContext` or DAO.
+- [ ] B, C, D each have one `SyncSessionFactory`, one `ArmySyncRmTransactionManager`, and one
+  `SyncSessionContext`.
+- [ ] Every DAO extends `ArmySyncBaseDao` and receives its own qualified context.
+- [ ] Every service uses the `TransactionTemplate` built from its own manager.
+- [ ] A's global transaction wraps the calls to B, C, and D.
+- [ ] No service injects another manager's DAO.
+- [ ] No context, manager, or DAO bean is shared across B, C, and D.
 
 ---
 

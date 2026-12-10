@@ -74,7 +74,8 @@ import java.util.Map;
 /// | SUPPORTS without transaction | No session; the scope runs with an empty status | Binds a support session without starting a database transaction |
 /// | Nested scopes | A bound session is not suspended before a new scope | The bound session is suspended and restored around the new scope |
 /// | Isolation validation | Requires equality | Requires compatibility: the existing level must be at least as strong as the requested one |
-/// | SUPPORTS participation validation | Controlled by `validateExistingTransaction` | Controlled by `validateExistingTransactionForSupports`, disabled by default |
+/// | SUPPORTS participation validation | Controlled by `validateExistingTransaction` | Controlled by `validateExistingTransactionForSupports`, enabled by default |
+/// | Validation flags default | `validateExistingTransaction` defaults to `false`; the SUPPORTS flag does not exist | Both default to `true`; Army emphasizes transaction strictness |
 /// | Support session release | Not applicable | Released when the scope completes |
 ///
 /// ## Differences from ArmySyncLocalTransactionManager
@@ -88,19 +89,21 @@ import java.util.Map;
 ///
 /// When a scope joins an existing transaction, the existing transaction's
 /// isolation level and read-only flag apply to the inner scope. Validation is
-/// opt-in:
+/// enabled by default:
 ///
-/// - `validateExistingTransaction` covers `REQUIRED` / `MANDATORY`, default `false`;
-/// - `validateExistingTransactionForSupports` covers `SUPPORTS`, default `false`.
+/// - `validateExistingTransaction` covers `REQUIRED` / `MANDATORY`, default `true`;
+/// - `validateExistingTransactionForSupports` covers `SUPPORTS`, default `true`.
 ///
 /// When enabled, a join is rejected if the existing isolation level is weaker
 /// than the requested one (`READ_UNCOMMITTED < READ_COMMITTED < REPEATABLE_READ <
 /// SERIALIZABLE`), if the existing level is unknown, or if a read-write definition
 /// joins a read-only existing transaction.
 ///
-/// Both flags default to `false`. Enabling both in production is recommended:
-/// an incompatible inner definition then fails fast instead of silently
-/// inheriting the outer transaction's isolation.
+/// Both flags default to `true`. This is one of the deliberate differences from
+/// `AbstractPlatformTransactionManager`, whose defaults are `false`: Army
+/// emphasizes transaction strictness, so an incompatible inner definition fails
+/// fast instead of silently inheriting the outer transaction's isolation. Set a
+/// flag to `false` only when you explicitly want the lenient Spring behavior.
 ///
 /// ## Notes
 ///
@@ -109,7 +112,7 @@ import java.util.Map;
 /// - If a previous session exists, it is suspended before a new session is created.
 /// - The support session is released when the scope completes.
 /// - `PROPAGATION_SUPPORTS` participation validation is controlled by
-///   `validateExistingTransactionForSupports` and defaults to `false`.
+///   `validateExistingTransactionForSupports` and defaults to `true`.
 ///
 /// ## Origin
 ///
@@ -163,9 +166,9 @@ public abstract class AbstractArmySyncTransactionManager
 
     private boolean nestedTransactionAllowed = false;
 
-    private boolean validateExistingTransaction = false;
+    private boolean validateExistingTransaction = true;
 
-    private boolean validateExistingTransactionForSupports = false;
+    private boolean validateExistingTransactionForSupports = true;
 
     private boolean globalRollbackOnParticipationFailure = true;
 
@@ -265,9 +268,10 @@ public abstract class AbstractArmySyncTransactionManager
     /// `PROPAGATION_SUPPORTS` uses {@link #setValidateExistingTransactionForSupports}
     /// instead.
     ///
-    /// Default is "false", leniently ignoring inner transaction settings,
-    /// simply overriding them with the outer transaction's characteristics.
-    /// Switch this flag to "true" in order to enforce strict validation.
+    /// Default is `true`: an incompatible inner transaction definition is rejected.
+    /// This differs from `AbstractPlatformTransactionManager`, whose default is
+    /// `false`; Army emphasizes transaction strictness. Set this flag to `false`
+    /// only when you explicitly want the lenient Spring behavior.
     ///
     /// @since 2.5.1
     public final void setValidateExistingTransaction(boolean validateExistingTransaction) {
@@ -288,9 +292,13 @@ public abstract class AbstractArmySyncTransactionManager
     /// When enabled, `PROPAGATION_SUPPORTS` applies the same isolation level and
     /// read-only compatibility checks as `PROPAGATION_REQUIRED`.
     ///
-    /// Default is `false`: `PROPAGATION_SUPPORTS` joins the existing transaction
-    /// without validation. This flag is independent of
-    /// {@link #setValidateExistingTransaction}.
+    /// Default is `true`: `PROPAGATION_SUPPORTS` applies the same validation as
+    /// `PROPAGATION_REQUIRED`. This differs from
+    /// `AbstractPlatformTransactionManager`, whose default is `false`; Army
+    /// emphasizes transaction strictness. Set this flag to `false` only when you
+    /// explicitly want the lenient Spring behavior.
+    ///
+    /// This flag is independent of {@link #setValidateExistingTransaction}.
     ///
     /// @see #setValidateExistingTransaction
     /// @since 0.6.8
