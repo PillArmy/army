@@ -17,18 +17,14 @@
 package io.army.pojo;
 
 
-import io.army.lang.Nullable;
 import io.army.util.ClassUtils;
 import io.army.util.FuncClassValue;
 import io.army.util._Collections;
 
 import java.lang.invoke.*;
 import java.lang.reflect.*;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 /// Factory for creating type-safe object accessors for POJOs and maps.
@@ -43,13 +39,25 @@ public abstract class ObjectAccessorFactory {
 
     public static final ObjectAccessor MAP_ACCESSOR = MapWriterAccessor.INSTANCE;
 
-    private static final ClassValue<ObjectAccessor> ACCESSOR_CACHE = FuncClassValue.create(ObjectAccessorFactory::createAccessor);
+    private static final ClassValue<ObjectAccessor> ACCESSOR_CACHE = FuncClassValue.create(ObjectAccessorFactory::createObjectAccessor);
 
     private static final ClassValue<Supplier<?>> CONSTRUCTOR_CACHE = FuncClassValue.create(ObjectAccessorFactory::createPojoConstructor);
 
 
-    public static ObjectAccessor forPojo(Class<?> beanClass) {
-        return ACCESSOR_CACHE.get(beanClass);
+    public static ObjectAccessor forPojo(Class<?> pojoClass) {
+        if (pojoClass.isRecord()) {
+            String m = String.format("%s not pojo", pojoClass.getName());
+            throw new IllegalArgumentException(m);
+        }
+        return ACCESSOR_CACHE.get(pojoClass);
+    }
+
+    public static RecordAccessor forRecord(Class<?> recordClass) {
+        if (!recordClass.isRecord()) {
+            String m = String.format("%s not record", recordClass.getName());
+            throw new IllegalArgumentException(m);
+        }
+        return (RecordAccessor) ACCESSOR_CACHE.get(recordClass);
     }
 
 
@@ -66,22 +74,6 @@ public abstract class ObjectAccessorFactory {
     @SuppressWarnings("unchecked")
     public static <T> Supplier<T> pojoConstructor(Class<T> beanClass) {
         return (Supplier<T>) CONSTRUCTOR_CACHE.get(beanClass);
-    }
-
-
-    @FunctionalInterface
-    private interface ValueReader {
-
-        @Nullable
-        Object get(Object bean) throws Exception;
-
-    }
-
-    @FunctionalInterface
-
-    private interface ValueWriter {
-
-        void set(Object bean, @Nullable Object value) throws Exception;
     }
 
 
@@ -197,7 +189,7 @@ public abstract class ObjectAccessorFactory {
         } catch (Throwable e) {
             throw new ObjectAccessException(e);
         }
-        return createAccessor(beanClass, fieldTypeMap, readerMap, writerMap);
+        return createObjectAccessor(beanClass, fieldTypeMap, readerMap, writerMap);
     }
 
 
@@ -242,11 +234,11 @@ public abstract class ObjectAccessorFactory {
         } catch (Throwable e) {
             throw new ObjectAccessException(e);
         }
-        return createAccessor(beanClass, fieldTypeMap, readerMap, writerMap);
+        return createObjectAccessor(beanClass, fieldTypeMap, readerMap, writerMap);
     }
 
 
-    private static ObjectAccessor createRecordAccessor(final Class<?> recordClass) {
+    private static RecordAccessor createRecordAccessor(final Class<?> recordClass) {
         final Map<String, ValueReader> readerMap = _Collections.hashMap();
 
         final Map<String, Class<?>> fieldTypeMap = _Collections.hashMap();
@@ -291,13 +283,13 @@ public abstract class ObjectAccessorFactory {
         } catch (Throwable e) {
             throw new ObjectAccessException(e);
         }
-        return createAccessor(recordClass, fieldTypeMap, readerMap, Map.of());
+        return RecordWriteAccessor.createRecordAccessor(recordClass, fieldTypeMap, readerMap);
     }
 
 
-    private static ObjectAccessor createAccessor(final Class<?> beanClass, Map<String, Class<?>> fieldTypeMap,
-                                                 final Map<String, ValueReader> readerMap,
-                                                 final Map<String, ValueWriter> writerMap) {
+    private static ObjectAccessor createObjectAccessor(final Class<?> beanClass, Map<String, Class<?>> fieldTypeMap,
+                                                       final Map<String, ValueReader> readerMap,
+                                                       final Map<String, ValueWriter> writerMap) {
 
         final Set<String> nameSet = _Collections.hashSetForSize(readerMap.size());
         nameSet.addAll(readerMap.keySet());
@@ -335,10 +327,10 @@ public abstract class ObjectAccessorFactory {
         }
 
         assert index == nameCount;
-        return new BeanWriterAccessor(beanClass, nameToIndexMap, classArray, readerArray, writeArray, setterAndGetterMatch);
+        return new PojoWriterAccessor(beanClass, nameToIndexMap, classArray, readerArray, writeArray, setterAndGetterMatch);
     }
 
-    private static ObjectAccessor createAccessor(final Class<?> type) {
+    private static ObjectAccessor createObjectAccessor(final Class<?> type) {
         final ObjectAccessor accessor;
         if (type.isRecord()) {
             accessor = createRecordAccessor(type);
@@ -380,358 +372,16 @@ public abstract class ObjectAccessorFactory {
     } // createPojoConstructor
 
 
-    private static final class BeanWriterAccessor implements ObjectAccessor {
-
-        private final Class<?> beanClass;
-
-        private final Map<String, Integer> nameToIndexMap;
-
-        private final Class<?>[] classArray;
-
-        private final ValueReader[] readerArray;
-
-        private final ValueWriter[] writeArray;
-
-        private final boolean setterAndGetterMatch;
-
-        private BeanWriterAccessor(Class<?> beanClass, Map<String, Integer> nameToIndexMap,
-                                   Class<?>[] classArray, ValueReader[] readerArray,
-                                   ValueWriter[] writeArray, boolean setterAndGetterMatch) {
-            this.beanClass = beanClass;
-            this.nameToIndexMap = Map.copyOf(nameToIndexMap);
-            this.classArray = classArray;
-            this.readerArray = readerArray;
-            this.writeArray = writeArray;
-            this.setterAndGetterMatch = setterAndGetterMatch;
-        }
-
-
-        @Override
-        public int getIndex(String propertyName) {
-            final Integer index;
-            index = this.nameToIndexMap.get(propertyName);
-            return index == null ? -1 : index;
-        }
-
-        @Override
-        public boolean isReadable(String propertyName) {
-            final Integer index;
-            index = this.nameToIndexMap.get(propertyName);
-            return index != null && this.readerArray[index] != null;
-        }
-
-        @Override
-        public boolean isReadable(int index) {
-            return index > -1 && index < this.readerArray.length && this.readerArray[index] != null;
-        }
-
-        @Nullable
-        @Override
-        public Object get(Object target, final int index) throws ObjectAccessException {
-            final ValueReader[] readerArray = this.readerArray;
-            if (index < 0 || index >= readerArray.length) {
-                throw invalidIndex(index);
-            }
-            final ValueReader accessor = readerArray[index];
-            if (accessor == null) {
-                String m = String.format("index[%s] is not readable for %s", index, this.beanClass.getName());
-                throw new ObjectAccessException(m);
-            }
-            try {
-                return accessor.get(target);
-            } catch (Exception e) {
-                throw accessError(index, e);
-            }
-        }
-
-        @Nullable
-        @Override
-        public Object get(final Object target, final String propertyName) throws ObjectAccessException {
-            final ValueReader accessor;
-            accessor = this.readerArray[safeIndex(propertyName)];
-            if (accessor == null) {
-                String m = String.format("%s.%s isn't readable", this.beanClass.getName(), propertyName);
-                throw new ObjectAccessException(m);
-            }
-            try {
-                return accessor.get(target);
-            } catch (Exception e) {
-                throw accessError(propertyName, e);
-            }
-        }
-
-        @Override
-        public Set<String> readablePropertySet() {
-            if (this.setterAndGetterMatch) {
-                return this.nameToIndexMap.keySet();
-            }
-            final Map<String, Integer> nameToIndexMap = this.nameToIndexMap;
-            final ValueReader[] readerArray = this.readerArray;
-            final Set<String> nameSet = new HashSet<>((int) (readerArray.length / 0.75f));
-            for (Map.Entry<String, Integer> e : nameToIndexMap.entrySet()) {
-                if (readerArray[e.getValue()] != null) {
-                    nameSet.add(e.getKey());
-                }
-            }
-            return Collections.unmodifiableSet(nameSet);
-        }
-
-        @Override
-        public Class<?> getJavaType(String propertyName) {
-            return this.classArray[safeIndex(propertyName)];
-        }
-
-        @Override
-        public Class<?> getJavaType(final int index) {
-            if (index < 0 || index >= this.classArray.length) {
-                throw invalidIndex(index);
-            }
-            return this.classArray[index];
-        }
-
-        @Override
-        public Class<?> getAccessedType() {
-            return this.beanClass;
-        }
-
-        @Override
-        public boolean isWritable(int index) {
-            return index > -1 && index < this.writeArray.length && this.writeArray[index] != null;
-        }
-
-        @Override
-        public boolean isWritable(String propertyName) {
-            final Integer index;
-            index = this.nameToIndexMap.get(propertyName);
-            return index != null && this.writeArray[index] != null;
-        }
-
-        @Override
-        public boolean isWritable(final int index, Class<?> valueType) {
-            if (index < 0 || index >= this.writeArray.length || this.writeArray[index] == null) {
-                return false;
-            }
-            return ClassUtils.isAssignableFrom(this.classArray[index], valueType);
-        }
-
-        @Override
-        public boolean isWritable(String propertyName, Class<?> valueType) {
-            final Integer index;
-            index = this.nameToIndexMap.get(propertyName);
-            return index != null
-                    && this.writeArray[index] != null
-                    && ClassUtils.isAssignableFrom(this.classArray[index], valueType);
-        }
-
-
-        @Override
-        public void set(Object target, int index, @Nullable Object value) throws ObjectAccessException {
-            final ValueWriter[] writeArray = this.writeArray;
-            if (index < 0 || index >= writeArray.length) {
-                throw invalidIndex(index);
-            }
-            final ValueWriter accessor = writeArray[index];
-            if (accessor == null) {
-                String m = String.format("index[%s] isn't writeable for %s", index, this.beanClass.getName());
-                throw new ObjectAccessException(m);
-            }
-            try {
-                accessor.set(target, value);
-            } catch (Exception e) {
-                throw accessError(index, e);
-            }
-        }
-
-        @Override
-        public void set(final Object target, final String propertyName, final @Nullable Object value)
-                throws ObjectAccessException {
-
-            final ValueWriter accessor;
-            accessor = this.writeArray[safeIndex(propertyName)];
-            if (accessor == null) {
-                String m = String.format("%s.%s isn't writable", this.beanClass.getName(), propertyName);
-                throw new ObjectAccessException(m);
-            }
-            try {
-                accessor.set(target, value);
-            } catch (Exception e) {
-                throw accessError(propertyName, e);
-            }
-        }
-
-
-        @Override
-        public Set<String> writablePropertySet() {
-
-            if (this.setterAndGetterMatch) {
-                return this.nameToIndexMap.keySet();
-            }
-            final ValueWriter[] writeArray = this.writeArray;
-            final Map<String, Integer> nameToIndexMap = this.nameToIndexMap;
-            final Set<String> nameSet = new HashSet<>((int) (writeArray.length / 0.75f));
-            for (Map.Entry<String, Integer> e : nameToIndexMap.entrySet()) {
-                if (writeArray[e.getValue()] != null) {
-                    nameSet.add(e.getKey());
-                }
-            }
-            return Collections.unmodifiableSet(nameSet);
-        }
-
-        @Override
-        public String toString() {
-            return String.format("%s of %s.", ObjectAccessor.class.getName(), this.beanClass.getName());
-        }
-
-        private int safeIndex(String propertyName) {
-            final Integer index;
-            index = this.nameToIndexMap.get(propertyName);
-            if (index == null) {
-                throw invalidProperty(propertyName);
-            }
-            return index;
-        }
-
-        private ObjectAccessException invalidIndex(int index) {
-            final Class<?> beanClass = this.beanClass;
-            String m = String.format("%s is invalid index for %s", index, beanClass.getName());
-            return new ObjectAccessException(m);
-        }
-
-        private InvalidPropertyException invalidProperty(String propertyName) {
-            final Class<?> beanClass = this.beanClass;
-            String m = String.format("%s is invalid property for %s", propertyName, beanClass.getName());
-            return new InvalidPropertyException(m, beanClass, propertyName);
-        }
-
-
-        private ObjectAccessException accessError(int index, Throwable cause) {
-            final Class<?> beanClass = this.beanClass;
-            final String m;
-            m = String.format("index[%s] of %s access occur error.", index, beanClass.getName());
-            return new ObjectAccessException(m, cause);
-        }
-
-        private ObjectAccessException accessError(String propertyName, Throwable cause) {
-            final Class<?> beanClass = this.beanClass;
-            final String m;
-            m = String.format("%s property of %s access occur error.", propertyName, beanClass.getName());
-            return new InvalidPropertyException(m, beanClass, propertyName, cause);
-        }
-
-
-    }//BeanWriterAccessor
-
-
-    private static final class MapWriterAccessor implements ObjectAccessor {
-
-        private static final MapWriterAccessor INSTANCE = new MapWriterAccessor();
-
-        @Override
-        public boolean isWritable(String propertyName) {
-            return true;
-        }
-
-        @Override
-        public boolean isWritable(int index) {
-            throw invalidIndex();
-        }
-
-        @Override
-        public boolean isWritable(int index, Class<?> valueType) {
-            throw invalidIndex();
-        }
-
-        @Override
-        public boolean isWritable(String propertyName, Class<?> valueType) {
-            //TODO currently ,always true
-            return true;
-        }
-
-        @Override
-        public Class<?> getJavaType(String propertyName) {
-            return Object.class;
-        }
-
-
-        @Override
-        public void set(Object target, int index, @Nullable Object value) throws ObjectAccessException {
-            throw invalidIndex();
-        }
-
-        @SuppressWarnings("unchecked")
-        @Override
-        public void set(final Object target, final String propertyName, final @Nullable Object value)
-                throws ObjectAccessException {
-
-            if (value == null && target instanceof ConcurrentMap) {
-                ((Map<String, Object>) target).remove(propertyName);
-            } else {
-                ((Map<String, Object>) target).put(propertyName, value);
-            }
-
-        }
-
-
-        @Override
-        public Set<String> writablePropertySet() {
-            // map always empty
-            return Set.of();
-        }
-
-
-        @Override
-        public boolean isReadable(int index) {
-            throw invalidIndex();
-        }
-
-        @Override
-        public boolean isReadable(final String propertyName) {
-            return true;
-        }
-
-
-        @Override
-        public Object get(Object target, int index) throws ObjectAccessException {
-            throw invalidIndex();
-        }
-
-        @SuppressWarnings("unchecked")
-        @Override
-        public Object get(final Object target, final String propertyName) throws ObjectAccessException {
-            if (!(target instanceof Map)) {
-                throw new IllegalArgumentException("target non-map");
-            }
-            return ((Map<String, Object>) target).get(propertyName);
-        }
-
-        @Override
-        public int getIndex(String propertyName) {
-            return -1;
-        }
-
-        @Override
-        public Class<?> getJavaType(int index) {
-            throw invalidIndex();
-        }
-
-        @Override
-        public Set<String> readablePropertySet() {
-            // map always empty
-            return Set.of();
-        }
-
-        @Override
-        public Class<?> getAccessedType() {
-            return Map.class;
-        }
-
-
-        private static ObjectAccessException invalidIndex() {
-            return new ObjectAccessException("accessor of Map don't support index");
-        }
-
-
-    }// MapWriterAccessor
+    static ObjectAccessException accessError(Class<?> objectClass, String propertyName, Throwable cause) {
+        final String m;
+        m = String.format("%s property of %s access occur error.", propertyName, objectClass.getName());
+        return new ObjectAccessException(m, cause);
+    }
+
+    static InvalidPropertyException invalidProperty(Class<?> objectClass, String propertyName) {
+        String m = String.format("%s is invalid property for %s", propertyName, objectClass.getName());
+        return new InvalidPropertyException(m, objectClass, propertyName);
+    }
 
 
 }

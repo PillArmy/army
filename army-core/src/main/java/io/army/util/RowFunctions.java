@@ -9,7 +9,7 @@ import io.army.meta.CompositeField;
 import io.army.meta.MetaException;
 import io.army.pojo.ObjectAccessor;
 import io.army.pojo.ObjectAccessorFactory;
-import io.army.pojo.RecordWriteAccessor;
+import io.army.pojo.RecordAccessor;
 import io.army.result.CurrentRecord;
 import io.army.result.DataRecord;
 import io.army.result.RecordMeta;
@@ -244,7 +244,7 @@ public abstract class RowFunctions {
 
         private final Map<String, Object> rowMap;
 
-        private RecordWriteAccessor accessor;
+        private RecordAccessor accessor;
 
         private Class<?>[] columnClassArray;
 
@@ -259,10 +259,10 @@ public abstract class RowFunctions {
         private R readRow(final CurrentRecord record) {
             String[] columnLabelArray = this.columnLabelArray;
             Class<?>[] columnClassArray = this.columnClassArray;
-            RecordWriteAccessor accessor = this.accessor;
+            RecordAccessor accessor = this.accessor;
 
             if (accessor == null) {
-                this.accessor = accessor = RecordWriteAccessor.build(this.recordClass);
+                this.accessor = accessor = ObjectAccessorFactory.forRecord(this.recordClass);
 
                 final int columnCount = record.getRecordMeta().getColumnCount();
 
