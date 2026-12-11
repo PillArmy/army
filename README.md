@@ -4,6 +4,9 @@
 [![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Java support](https://img.shields.io/badge/Java-25+-green?logo=java&logoColor=white)](https://openjdk.java.net/)
 
+> **Application built on Army:** [my-stock](https://github.com/qinarmy-zoro/my-stock) is an application project that
+> uses the Army framework.
+
 ## Design Philosophy
 
 1. Don't create new world,just mapping real world.
