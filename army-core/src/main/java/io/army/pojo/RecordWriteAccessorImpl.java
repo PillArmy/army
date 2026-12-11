@@ -23,7 +23,6 @@ import io.army.util.FuncClassValue;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.RecordComponent;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentMap;
@@ -54,7 +53,7 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
 
     @Override
     public boolean isReadable(int index) {
-        return this.meta.accessor.isReadable(index);
+        throw dontSupportIndex();
     }
 
     @Override
@@ -65,10 +64,7 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
     @Nullable
     @Override
     public Object get(Object target, final int index) throws ObjectAccessException {
-        if (!(target instanceof Map<?, ?>)) {
-            throw notMapError(target);
-        }
-        return ((Map<?, ?>) target).get(obtainFieldName(index));
+        throw dontSupportIndex();
     }
 
     @Nullable
@@ -94,7 +90,7 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
 
     @Override
     public Class<?> getJavaType(int index) {
-        return this.meta.accessor.getJavaType(index);
+        throw dontSupportIndex();
     }
 
     @Override
@@ -104,7 +100,7 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
 
     @Override
     public boolean isWritable(int index) {
-        return this.meta.accessor.isReadable(index);
+        throw dontSupportIndex();
     }
 
     @Override
@@ -114,40 +110,19 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
 
     @Override
     public boolean isWritable(int index, Class<?> valueType) {
-        boolean match;
-        try {
-            match = this.meta.accessor.getJavaType(index)
-                    .isAssignableFrom(valueType);
-        } catch (Exception e) {
-            match = false;
-        }
-        return match;
+        throw dontSupportIndex();
     }
 
     @Override
     public boolean isWritable(String propertyName, Class<?> valueType) {
-        final int index = this.meta.accessor.getIndex(propertyName);
-        return index > -1 && isWritable(index, valueType);
+        return this.meta.accessor.getJavaType(propertyName)
+                .isAssignableFrom(valueType);
     }
 
-    @SuppressWarnings("unchecked")
+
     @Override
     public void set(final Object target, final int index, @Nullable Object value) throws ObjectAccessException {
-        if (!(target instanceof Map<?, ?>)) {
-            throw notMapError(target);
-        }
-
-        final String propertyName = obtainFieldName(index);
-
-        if (value != null && !isWritable(index, value.getClass())) {
-            throw notWritable(index, propertyName);
-        }
-
-        if (value == null && target instanceof ConcurrentMap) {
-            ((Map<String, Object>) target).remove(propertyName);
-        } else {
-            ((Map<String, Object>) target).put(propertyName, value);
-        }
+        throw dontSupportIndex();
 
     }
 
@@ -158,14 +133,8 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
             throw notMapError(target);
         }
 
-        final int index = this.meta.accessor.getIndex(propertyName);
-
-        if (index < 0) {
-            throw new ObjectAccessException(String.format("property %s is not writable", propertyName));
-        }
-
-        if (value != null && !isWritable(index, value.getClass())) {
-            throw notWritable(index, propertyName);
+        if (value != null && !isWritable(propertyName, value.getClass())) {
+            throw notWritable(propertyName, value.getClass());
         }
 
         if (value == null && target instanceof ConcurrentMap) {
@@ -199,20 +168,12 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
     }
 
 
-    private String obtainFieldName(int index) {
-        final String fieldName = this.meta.indexToFieldNameMap.get(index);
-        if (fieldName == null) {
-            String m = String.format("index %s is not valid for accessor of %s", index,
-                    this.meta.accessor.getAccessedType().getName());
-            throw new ObjectAccessException(m);
-        }
-        return fieldName;
-    }
-
-
-    private ObjectAccessException notWritable(int index, String fieldName) {
-        String m = String.format("field[index:%s,fieldName:%s] is not writable for %s", index,
-                fieldName, ClassUtils.safeClassName(this.meta.accessor.getAccessedType().getName()));
+    private ObjectAccessException notWritable(String fieldName, Class<?> valueType) {
+        String m = String.format("%s.field[fieldName:%s] is not writable with value[type:%s]",
+                ClassUtils.safeClassName(this.meta.accessor.getAccessedType().getName()),
+                fieldName,
+                valueType.getName()
+        );
         return new ObjectAccessException(m);
     }
 
@@ -221,13 +182,13 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
         return new ObjectAccessException(m);
     }
 
+    private static ObjectAccessException dontSupportIndex() {
+        String m = String.format("index is not supported by %s", RecordWriteAccessor.class.getName());
+        return new ObjectAccessException(m);
+    }
+
 
     private static RecordMeta creatPair(Class<?> recordClass) {
-        final Map<Integer, String> map = new HashMap<>();
-        final ObjectAccessor accessor = ObjectAccessorFactory.forPojo(recordClass);
-        for (String propName : accessor.readablePropertySet()) {
-            map.put(accessor.getIndex(propName), propName);
-        }
 
         final RecordComponent[] fieldMeta = recordClass.getRecordComponents();
         final Class<?>[] paramClassArray = new Class<?>[fieldMeta.length];
@@ -235,12 +196,13 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
             paramClassArray[i] = fieldMeta[i].getType();
         }
 
+        final ObjectAccessor accessor = ObjectAccessorFactory.forPojo(recordClass);
 
         try {
             final Constructor<?> constructor;
             constructor = recordClass.getConstructor(paramClassArray);
 
-            return new RecordMeta(accessor, fieldMeta, map, constructor);
+            return new RecordMeta(accessor, fieldMeta, constructor);
         } catch (NoSuchMethodException e) {
             String m = String.format("recordClass[%s] not found constructor", ClassUtils.safeClassName(recordClass));
             throw new RuntimeException(m, e);
@@ -254,15 +216,11 @@ final class RecordWriteAccessorImpl implements RecordWriteAccessor {
 
         private final RecordComponent[] fieldMeta;
 
-        private final Map<Integer, String> indexToFieldNameMap;
-
         private final Constructor<?> constructor;
 
-        private RecordMeta(ObjectAccessor accessor, RecordComponent[] fieldMeta,
-                           Map<Integer, String> indexToFieldNameMap, Constructor<?> constructor) {
+        private RecordMeta(ObjectAccessor accessor, RecordComponent[] fieldMeta, Constructor<?> constructor) {
             this.accessor = accessor;
             this.fieldMeta = fieldMeta;
-            this.indexToFieldNameMap = Map.copyOf(indexToFieldNameMap);
             this.constructor = constructor;
         }
 

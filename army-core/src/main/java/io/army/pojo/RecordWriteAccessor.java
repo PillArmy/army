@@ -16,10 +16,36 @@
 
 package io.army.pojo;
 
+import io.army.lang.Nullable;
+
 import java.util.Map;
 
 public interface RecordWriteAccessor extends ObjectAccessor {
 
+    /// @throws ObjectAccessException always throw,do not support index
+    @Override
+    boolean isReadable(int index);
+
+    /// @throws ObjectAccessException always throw,do not support index
+    @Override
+    Class<?> getJavaType(int index);
+
+    /// @throws ObjectAccessException always throw,do not support index
+    @Nullable
+    @Override
+    Object get(Object target, int index) throws ObjectAccessException;
+
+    /// @throws ObjectAccessException always throw,do not support index
+    @Override
+    boolean isWritable(int index);
+
+    /// @throws ObjectAccessException always throw,do not support index
+    @Override
+    boolean isWritable(int index, Class<?> valueType);
+
+    /// @throws ObjectAccessException always throw,do not support index
+    @Override
+    void set(Object target, int index, @Nullable Object value) throws ObjectAccessException;
 
     Record createRecord(Map<String, ?> fieldToMap);
 
