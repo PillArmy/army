@@ -31,6 +31,7 @@ import io.army.util.SyncCriteria;
 import java.util.List;
 
 import static io.army.criteria.impl.SQLs.AS;
+import static io.army.criteria.impl.SQLs.CONST_1;
 
 /// This class is an abstract implementation of {@link SyncBaseDao}
 ///
@@ -170,6 +171,20 @@ public abstract class ArmySyncBaseDao implements SyncBaseDao {
                 .asQuery();
 
         return session.queryOne(stmt, fieldClass);
+    }
+
+    @Override
+    public <T> boolean existsAnyRow(Class<T> domainClass) {
+        final SyncSession session = this.sessionContext.currentSession();
+        final TableMeta<T> tableMeta = session.tableMeta(domainClass);
+
+        final Select stmt;
+        stmt = SQLs.query()
+                .select(tableMeta.id())
+                .from(tableMeta, AS, "t")
+                .limit(CONST_1)
+                .asQuery();
+        return session.queryOne(stmt, Object.class) != null;
     }
 
     @Nullable

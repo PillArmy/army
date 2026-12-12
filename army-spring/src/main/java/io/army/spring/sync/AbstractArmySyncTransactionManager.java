@@ -469,7 +469,7 @@ public abstract class AbstractArmySyncTransactionManager
         switch (propagationBehavior) {
             case TransactionDefinition.PROPAGATION_MANDATORY: {
                 final String m;
-                m = "No existing transaction found for transaction marked with propagation 'mandatory'";
+                m = String.format("No existing transaction found for transaction marked with propagation 'mandatory', transaction name %s", def.getName());
                 throw new IllegalTransactionStateException(m);
             }
             case TransactionDefinition.PROPAGATION_REQUIRED:
@@ -517,7 +517,7 @@ public abstract class AbstractArmySyncTransactionManager
             break;
             default: {
                 final String m;
-                m = String.format("Unknown propagation behavior: %s", propagationBehavior);
+                m = String.format("Unknown propagation behavior: %s, transaction name %s", propagationBehavior, def.getName());
                 throw new IllegalArgumentException(m);
             }
         }
@@ -537,12 +537,12 @@ public abstract class AbstractArmySyncTransactionManager
         switch (propagationBehavior) {
             case TransactionDefinition.PROPAGATION_NEVER: {
                 final String m;
-                m = "Existing transaction found for transaction marked with propagation 'never'";
+                m = String.format("Existing transaction found for transaction marked with propagation 'never', transaction name %s", definition.getName());
                 throw new IllegalTransactionStateException(m);
             }
             case TransactionDefinition.PROPAGATION_NOT_SUPPORTED: {
                 if (debugEnabled) {
-                    logger.debug("Suspending current transaction");
+                    logger.debug("Suspending current transaction for transaction {}", definition.getName());
                 }
                 final Object suspendedResources;
                 suspendedResources = suspend(transaction);
@@ -570,8 +570,8 @@ public abstract class AbstractArmySyncTransactionManager
             case TransactionDefinition.PROPAGATION_NESTED: {
                 if (!isNestedTransactionAllowed()) {
                     final String m;
-                    m = "Transaction manager does not allow nested transactions by default - " +
-                            "specify 'nestedTransactionAllowed' property with value 'true'";
+                    m = String.format("Transaction manager does not allow nested transactions by default - %s, transaction name %s",
+                            "specify 'nestedTransactionAllowed' property with value 'true'", definition.getName());
                     throw new NestedTransactionNotSupportedException(m);
                 }
                 if (debugEnabled) {
@@ -603,7 +603,7 @@ public abstract class AbstractArmySyncTransactionManager
             break;
             case TransactionDefinition.PROPAGATION_SUPPORTS: {
                 if (debugEnabled) {
-                    logger.debug("Participating in existing transaction with propagation 'supports'");
+                    logger.debug("Participating in existing transaction with propagation 'supports', transaction name {}", definition.getName());
                 }
                 if (isValidateExistingTransactionForSupports()) {
                     validateExistingTransaction(definition, transaction);
@@ -618,7 +618,7 @@ public abstract class AbstractArmySyncTransactionManager
             case TransactionDefinition.PROPAGATION_MANDATORY: {
                 // Regular participation in an existing transaction.
                 if (debugEnabled) {
-                    logger.debug("Participating in existing transaction");
+                    logger.debug("Participating in existing transaction,transaction name {}", definition.getName());
                 }
                 if (isValidateExistingTransaction()) {
                     validateExistingTransaction(definition, transaction);
@@ -631,7 +631,7 @@ public abstract class AbstractArmySyncTransactionManager
             break;
             default: {
                 final String m;
-                m = String.format("Unknown propagation behavior: %s", propagationBehavior);
+                m = String.format("Unknown propagation behavior: %s, transaction name %s", propagationBehavior, definition.getName());
                 throw new IllegalArgumentException(m);
             }
         }

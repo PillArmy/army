@@ -64,5 +64,7 @@ public interface SyncBaseDao {
     @Nullable
     <T, F> F findExtremumField(Class<T> domainClass, Class<F> fieldClass, String fieldName, boolean max);
 
+    <T> boolean existsAnyRow(Class<T> domainClass);
+
 
 }

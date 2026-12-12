@@ -104,14 +104,12 @@ final class RecordWriteAccessor implements RecordAccessor {
         final Object value;
         if (target instanceof Map) {
             value = ((Map<?, ?>) target).get(propertyName);
-        } else if (this.recordClass.isInstance(target)) {
+        } else {
             try {
                 value = reader.get(target);
             } catch (Exception e) {
                 throw ObjectAccessorFactory.accessError(this.recordClass, propertyName, e);
             }
-        } else {
-            throw ObjectAccessorFactory.invalidProperty(this.recordClass, propertyName);
         }
         return value;
     }
